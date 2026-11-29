@@ -47,9 +47,9 @@ function Assert-FlintKubectlMutation {
     $context = Get-FlintKubectlOption $Arguments '--context'
     if (-not $context) { throw 'Resource changes require an explicit --context.' }
     $namespace = Get-FlintKubectlOption $Arguments '--namespace'
-    # Nodes, namespaces and certificate signing requests are cluster-scoped; cordon, uncordon and drain name nodes.
+    # Nodes, namespaces and certificate signing requests are cluster-scoped; taint, cordon, uncordon and drain act only on nodes.
     # run and debug take a pod name rather than a resource type, and their pods are namespaced whatever the name.
-    $clusterScoped = $Arguments[0] -cin @('cordon', 'uncordon', 'drain', 'certificate') -or
+    $clusterScoped = $Arguments[0] -cin @('taint', 'cordon', 'uncordon', 'drain', 'certificate') -or
         ($Arguments[0] -cnotin @('run', 'debug') -and $Arguments[1] -cin @('node', 'nodes', 'namespace', 'namespaces'))
     if (-not $namespace -and -not $clusterScoped) { throw 'Namespaced resource changes require an explicit --namespace.' }
     if ($Arguments[0] -ceq 'edit') { throw 'Interactive kubectl edit is unavailable. Read the resource, then submit an explicit patch.' }

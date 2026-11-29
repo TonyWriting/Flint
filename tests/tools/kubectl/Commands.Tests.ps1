@@ -156,7 +156,7 @@ class Recorder {
         Assert-True (Test-FlintKubectlMutation $change) ('Treat kubectl ' + $change[0] + ' as a change.')
         Assert-Throws { Assert-FlintKubectlMutation $change } '*explicit --context*'
         $scoped = @($change) + @('--context', 'cc-test')
-        if ($change[0] -cin @('cordon', 'uncordon', 'drain', 'certificate') -or $change[1] -ceq 'nodes') { Assert-FlintKubectlMutation $scoped }
+        if ($change[0] -cin @('taint', 'cordon', 'uncordon', 'drain', 'certificate')) { Assert-FlintKubectlMutation $scoped }
         else { Assert-Throws { Assert-FlintKubectlMutation $scoped } '*explicit --namespace*' }
     }
     foreach ($read in @(@('rollout', 'status', 'deployment/web'), @('auth', 'can-i', 'get', 'pods'), @('auth', 'whoami'))) {
@@ -165,6 +165,7 @@ class Recorder {
     Assert-True (Test-FlintKubectlMutation @('auth', '--request-timeout=30s', 'reconcile', '--filename', 'rbac.yaml')) 'Treat an auth call whose subcommand follows options as a change.'
     Assert-Throws { Assert-FlintKubectlMutation @('run', 'probe', '--image', 'busybox', '--', 'echo', '--context', 'cc-test', '--namespace', 'team') } '*explicit --context*'
     Assert-Throws { Assert-FlintKubectlMutation @('run', 'probe', '--image', 'busybox', '--context', 'cc-test', '--', 'echo', '--namespace', 'team') } '*explicit --namespace*'
+    Assert-FlintKubectlMutation @('taint', '--all', 'nodes', 'dedicated=ops:NoSchedule', '--context', 'cc-test')
     foreach ($verb in @('run', 'debug')) {
         Assert-Throws { Assert-FlintKubectlMutation @($verb, 'node', '--image', 'busybox', '--context', 'cc-test') } '*explicit --namespace*'
     }
