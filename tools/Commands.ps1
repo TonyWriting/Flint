@@ -12,6 +12,8 @@ function Get-FlintKubectlOption {
     param([string[]]$Arguments, [string]$Name)
     $found = $false; $value = $null
     for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        # Arguments after -- belong to the container command, not to kubectl.
+        if ($Arguments[$i] -ceq '--') { break }
         $parts = $Arguments[$i] -split '=', 2
         if ($parts[0] -cne $Name) { continue }
         if ($found) { throw ('Duplicate kubectl option: ' + $Name) }
@@ -29,10 +31,10 @@ function Get-FlintKubectlOption {
 
 function Test-FlintKubectlMutation {
     param([string[]]$Arguments)
-    # rollout status and rollout history only read, and auth changes RBAC only through reconcile; every other listed
-    # verb changes cluster state.
+    # rollout status, rollout history, auth can-i and auth whoami only read; every other listed verb changes cluster state.
+    # Options before the subcommand leave it unrecognized, so the call counts as a change.
     if ($Arguments[0] -ceq 'rollout' -and $Arguments[1] -cin @('status', 'history')) { return $false }
-    if ($Arguments[0] -ceq 'auth') { return $Arguments[1] -ceq 'reconcile' }
+    if ($Arguments[0] -ceq 'auth') { return $Arguments[1] -cnotin @('can-i', 'whoami') }
     return $Arguments[0] -cin @('create', 'apply', 'replace', 'patch', 'edit', 'delete', 'label', 'annotate', 'set', 'scale',
         'autoscale', 'rollout', 'expose', 'run', 'debug', 'taint', 'cordon', 'uncordon', 'drain', 'certificate')
 }
@@ -46,9 +48,10 @@ function Assert-FlintKubectlMutation {
     if (-not $context) { throw 'Resource changes require an explicit --context.' }
     $namespace = Get-FlintKubectlOption $Arguments '--namespace'
     # Nodes, namespaces and certificate signing requests are cluster-scoped; cordon, uncordon and drain name nodes.
-    if (-not $namespace -and $Arguments[0] -cnotin @('cordon', 'uncordon', 'drain', 'certificate') -and $Arguments[1] -cnotin @('node', 'nodes', 'namespace', 'namespaces')) {
-        throw 'Namespaced resource changes require an explicit --namespace.'
-    }
+    # run and debug take a pod name rather than a resource type, and their pods are namespaced whatever the name.
+    $clusterScoped = $Arguments[0] -cin @('cordon', 'uncordon', 'drain', 'certificate') -or
+        ($Arguments[0] -cnotin @('run', 'debug') -and $Arguments[1] -cin @('node', 'nodes', 'namespace', 'namespaces'))
+    if (-not $namespace -and -not $clusterScoped) { throw 'Namespaced resource changes require an explicit --namespace.' }
     if ($Arguments[0] -ceq 'edit') { throw 'Interactive kubectl edit is unavailable. Read the resource, then submit an explicit patch.' }
     # Plugins name resources whose desired state is reconciled by controllers; their patches get the guarded form.
     $resource = (($Arguments[1] -split '/', 2)[0]).ToLowerInvariant()

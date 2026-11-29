@@ -162,6 +162,12 @@ class Recorder {
     foreach ($read in @(@('rollout', 'status', 'deployment/web'), @('auth', 'can-i', 'get', 'pods'), @('auth', 'whoami'))) {
         Assert-True (-not (Test-FlintKubectlMutation $read)) ('Keep kubectl ' + $read[0] + ' ' + $read[1] + ' a read.')
     }
+    Assert-True (Test-FlintKubectlMutation @('auth', '--request-timeout=30s', 'reconcile', '--filename', 'rbac.yaml')) 'Treat an auth call whose subcommand follows options as a change.'
+    Assert-Throws { Assert-FlintKubectlMutation @('run', 'probe', '--image', 'busybox', '--', 'echo', '--context', 'cc-test', '--namespace', 'team') } '*explicit --context*'
+    Assert-Throws { Assert-FlintKubectlMutation @('run', 'probe', '--image', 'busybox', '--context', 'cc-test', '--', 'echo', '--namespace', 'team') } '*explicit --namespace*'
+    foreach ($verb in @('run', 'debug')) {
+        Assert-Throws { Assert-FlintKubectlMutation @($verb, 'node', '--image', 'busybox', '--context', 'cc-test') } '*explicit --namespace*'
+    }
     $result = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('cordon', 'node-1', '--context', 'cc-test') }
     Assert-True ($result.status -eq 'ok' -and $result.verification_required -and -not $result.outcome_unknown) ('Require state verification after a node change. ' + $result.output)
     # A credential plugin waiting for a device-code sign-in stops at the prompt instead of running into the timeout.
