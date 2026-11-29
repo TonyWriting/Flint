@@ -201,7 +201,10 @@ function Read-FlintCommandApproval {
     Write-Host ''
     Write-Host (Protect-FlintText $Session ('Purpose (model-provided): ' + $Purpose)) -ForegroundColor Yellow
     Write-Host ('Command: ' + $Invocation.executor) -ForegroundColor Yellow
-    Write-Host (Protect-FlintText $Session ('Arguments: ' + (ConvertTo-Json -InputObject @($Invocation.arguments) -Depth 8 -Compress))) -ForegroundColor Yellow
+    # Arguments are redacted one by one, JSON by its structure, before they are joined for display; the invocation
+    # and its approval signature keep the arguments as written.
+    $shownArguments = Protect-FlintValue $Session @($Invocation.arguments) -Untrusted
+    Write-Host (Protect-FlintText $Session ('Arguments: ' + (ConvertTo-Json -InputObject @($shownArguments) -Depth 8 -Compress))) -ForegroundColor Yellow
     # The working directory and executable path still belong to the approved invocation and the trajectory.
     foreach ($name in $Invocation.environment.Keys) {
         if ($Invocation.environment[$name]) { Write-Host (Protect-FlintText $Session ($name + ': ' + $Invocation.environment[$name])) }

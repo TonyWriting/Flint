@@ -91,7 +91,7 @@ function Protect-FlintValue {
     if ($Value -is [string]) {
         # A command option can carry JSON in one token, such as --patch={...}. Its value is redacted as JSON, and the
         # whole token as text as before, so rules that key on the option name still apply.
-        if ($Value -cmatch '(?s)^(--?[A-Za-z][A-Za-z0-9-]*=)([[{].*)$') {
+        if ($Value -cmatch '(?s)^(--?[A-Za-z][A-Za-z0-9-]*=)(\s*[[{].*)$') {
             $option = $Matches[1]
             return Protect-FlintText $Session ($option + (Protect-FlintValue $Session $Matches[2] -Untrusted:$Untrusted -Secrets $Secrets)) $Secrets
         }

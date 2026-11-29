@@ -139,6 +139,7 @@ class Recorder {
     # One pass must be enough: a terminal sequence removed from a field name must not hide a credential field.
     Assert-True (-not ([string](Protect-FlintValue $null '{"pass\u001b[0mword":"private-ansi-value"}')).Contains('private-ansi-value')) 'Redact a credential field whose name hides behind a terminal sequence.'
     Assert-True (-not ([string](Protect-FlintValue $null '--patch={"pass\u0077ord":"private-option-value"}')).Contains('private-option-value')) 'Redact credential fields in JSON written as an option value.'
+    Assert-True (-not ([string](Protect-FlintValue $null '--patch= {"pass\u0077ord":"private-space-value"}')).Contains('private-space-value')) 'Redact JSON option values that start with whitespace.'
     Assert-True ((Protect-FlintValue $null '--overrides={"spec":{"replicas":2}}') -ceq '--overrides={"spec":{"replicas":2}}') 'Keep an option value without credentials as written.'
     Assert-True (-not ([string](Protect-FlintValue $null '--password=[private-bracket-value]')).Contains('private-bracket-value')) 'Keep text redaction for an option value that is not JSON.'
     $split = '{"note":"' + $Session.ApiKey.Substring(0, 4) + '\u001b[0m' + $Session.ApiKey.Substring(4) + '"}'
