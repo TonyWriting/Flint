@@ -81,6 +81,13 @@ function Get-FlintToolLabel {
 function Show-FlintToolResult {
     param([hashtable]$Session, [string]$Name, $ToolArguments, $Result)
     Clear-FlintProgress $Session
+    if ($Name -ceq 'run_command' -and $ToolArguments.executor) {
+        # Each argument is redacted, JSON by its structure, before the command is quoted or cut short, so a cut never
+        # leaves part of a credential that the line's own redaction no longer recognizes.
+        # Protect-FlintValue returns an array as one item, so the assignment keeps it flat.
+        $safeArguments = Protect-FlintValue $Session @($ToolArguments.arguments) -Untrusted
+        $ToolArguments = @{ executor = $ToolArguments.executor; arguments = $safeArguments }
+    }
     if ($Result.status -eq 'ok') {
         $label = Get-FlintToolLabel $Name $ToolArguments -Completed
         if ($Result.truncated) { $label += ' (output truncated)' }

@@ -104,6 +104,13 @@ try {
     $script:Writes = @()
     Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('get', 'pods', '--token', 'test-api-key') } @{ status = 'error'; exit_code = $null; output = 'Tool arguments contain one of Flint''s own credentials.' }
     Assert-True ((Get-UiText).Contains('! kubectl get pods --token [redacted]: error') -and -not (Get-UiText).Contains('test-api-key')) ('Redact credentials in a displayed command: ' + (Get-UiText))
+    # The cut at 200 characters falls inside the key, which must already be redacted by then.
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('get', ('a' * 177), 'test-api-key') } @{ status = 'error'; exit_code = $null; output = 'Rejected.' }
+    Assert-True (-not (Get-UiText).Contains('test-ap')) ('Redact a credential before cutting the command short: ' + (Get-UiText))
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('patch', 'widgets', 'a', '--patch', '{"pass\u0077ord":"hunter2"}') } @{ status = 'ok'; exit_code = 0; output = 'patched' }
+    Assert-True (-not (Get-UiText).Contains('hunter2')) ('Redact credential fields inside JSON arguments by their structure: ' + (Get-UiText))
 
     $script:Writes = @()
     $markdown = @'
