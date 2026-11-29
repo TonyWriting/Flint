@@ -94,6 +94,26 @@ try {
     $script:Writes = @()
     Show-FlintToolResult $Session 'read_file' @{ path = 'note.txt' } @{ status = 'error'; exit_code = 7; output = 'Access denied test-api-key' }
     Assert-True ((Get-UiText).Contains('exit 7') -and (Get-UiText).Contains('Access denied') -and -not (Get-UiText).Contains('test-api-key')) 'Keep failures actionable and redact credentials.'
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('get', 'pods', '--context', 'cc-test', '--selector', 'app in (web, api)') } @{ status = 'ok'; exit_code = 0; output = 'pod list' }
+    Assert-True ((Get-UiText).Contains("Ran kubectl get pods --context cc-test --selector 'app in (web, api)'") -and -not (Get-UiText).Contains('pod list')) 'Show the command kubectl ran, quoting arguments with spaces.'
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('patch', 'deployments', 'web', '--patch', ('x' * 400)) } @{ status = 'error'; exit_code = 1; output = 'conflict' }
+    $failure = Get-UiText
+    Assert-True ($failure.Contains('! kubectl patch deployments web --patch xxx') -and $failure.Contains('...: error (exit 1)') -and $failure.Length -lt 300) ('Name a failed command, cut short when it is long: ' + $failure)
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('get', 'pods', '--token', 'test-api-key') } @{ status = 'error'; exit_code = $null; output = 'Tool arguments contain one of Flint''s own credentials.' }
+    Assert-True ((Get-UiText).Contains('! kubectl get pods --token [redacted]: error') -and -not (Get-UiText).Contains('test-api-key')) ('Redact credentials in a displayed command: ' + (Get-UiText))
+    # The cut at 200 characters falls inside the key, which must already be redacted by then.
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('get', ('a' * 177), 'test-api-key') } @{ status = 'error'; exit_code = $null; output = 'Rejected.' }
+    Assert-True (-not (Get-UiText).Contains('test-ap')) ('Redact a credential before cutting the command short: ' + (Get-UiText))
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('patch', 'widgets', 'a', '--patch', '{"pass\u0077ord":"hunter2"}') } @{ status = 'ok'; exit_code = 0; output = 'patched' }
+    Assert-True (-not (Get-UiText).Contains('hunter2')) ('Redact credential fields inside JSON arguments by their structure: ' + (Get-UiText))
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('patch', 'widgets', 'a', '--patch={"pass\u0077ord":"hunter2"}') } @{ status = 'ok'; exit_code = 0; output = 'patched' }
+    Assert-True (-not (Get-UiText).Contains('hunter2')) ('Redact credential fields in JSON written as an option value: ' + (Get-UiText))
 
     $script:Writes = @()
     $markdown = @'

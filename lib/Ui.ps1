@@ -47,6 +47,18 @@ function Show-FlintHelp {
     Write-Host '  Ctrl+C         Stop and exit; save the conversation' -ForegroundColor DarkGray
 }
 
+function Get-FlintCommandText {
+    param($ToolArguments)
+    # The command as the user would type it: arguments with spaces are quoted, and a long one, such as a patch, is cut short.
+    $words = @([string]$ToolArguments.executor) + @(foreach ($argument in @($ToolArguments.arguments)) {
+        $text = [string]$argument
+        if ($text -eq '' -or $text -match '\s') { "'" + $text.Replace("'", "''") + "'" } else { $text }
+    })
+    $command = $words -join ' '
+    if ($command.Length -gt 200) { $command = $command.Substring(0, 197) + '...' }
+    return $command
+}
+
 function Get-FlintToolLabel {
     param([string]$Name, $ToolArguments, [switch]$Completed)
     switch ($Name) {
@@ -60,7 +72,7 @@ function Get-FlintToolLabel {
         'write_file' { if ($Completed) { return 'Wrote ' + $ToolArguments.path }; return 'Writing file' }
         'edit_file' { if ($Completed) { return 'Edited ' + $ToolArguments.path }; return 'Editing file' }
         'create_directory' { if ($Completed) { return 'Directory ready: ' + $ToolArguments.path }; return 'Creating directory' }
-        'run_command' { if ($Completed) { return 'Ran ' + $ToolArguments.executor }; return 'Running ' + $ToolArguments.executor }
+        'run_command' { if ($Completed) { return 'Ran ' + (Get-FlintCommandText $ToolArguments) }; return 'Running ' + $ToolArguments.executor }
         'azure_request' { if ($Completed) { return 'Azure ' + $ToolArguments.method + ' ' + $ToolArguments.path }; return 'Azure ' + $ToolArguments.method }
         default { return $Name }
     }
@@ -69,6 +81,13 @@ function Get-FlintToolLabel {
 function Show-FlintToolResult {
     param([hashtable]$Session, [string]$Name, $ToolArguments, $Result)
     Clear-FlintProgress $Session
+    if ($Name -ceq 'run_command' -and $ToolArguments.executor) {
+        # Each argument is redacted, JSON by its structure, before the command is quoted or cut short, so a cut never
+        # leaves part of a credential that the line's own redaction no longer recognizes.
+        # Protect-FlintValue returns an array as one item, so the assignment keeps it flat.
+        $safeArguments = Protect-FlintValue $Session @($ToolArguments.arguments) -Untrusted
+        $ToolArguments = @{ executor = $ToolArguments.executor; arguments = $safeArguments }
+    }
     if ($Result.status -eq 'ok') {
         $label = Get-FlintToolLabel $Name $ToolArguments -Completed
         if ($Result.truncated) { $label += ' (output truncated)' }
@@ -85,6 +104,7 @@ function Show-FlintToolResult {
         $detail = (Protect-FlintText $Session $detail) -replace '\s+', ' '
         if ($detail.Length -gt 240) { $detail = $detail.Substring(0, 237) + '...' }
         $label = $Name + ': ' + $Result.status
+        if ($Name -ceq 'run_command' -and $ToolArguments.executor) { $label = (Get-FlintCommandText $ToolArguments) + ': ' + $Result.status }
         if ($null -ne $Result.http_status) { $label += ' (HTTP ' + $Result.http_status + ')' }
         if ($null -ne $Result.exit_code -and $Result.exit_code -ne 0) { $label += ' (exit ' + $Result.exit_code + ')' }
         Write-Host (Protect-FlintText $Session ('  ! ' + $label)) -ForegroundColor Yellow

@@ -155,6 +155,11 @@ try {
     Assert-True (@($script:PromptTexts | Where-Object { $_ -cne 'y/n' }).Count -eq 0) 'Offer no default answer.'
     $script:Replies = @('Y'); $script:Reads = 0
     Assert-True ((Invoke-CommandFixture @('needs-y')).status -eq 'ok' -and $script:Reads -eq 1) 'Read consent through the main-process terminal prompt.'
+    $script:Replies = @('n')
+    $patch = @('patch', 'widgets', 'a', '--context', 'cluster', '--namespace', 'ns', '--patch={"pass\u0077ord":"private-prompt-value"}')
+    $messages = @(& { Invoke-CommandFixture $patch } 6>&1)
+    $screen = ($messages | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+    Assert-True ($messages[-1].status -eq 'denied' -and $screen.Contains('--patch=') -and -not $screen.Contains('private-prompt-value')) ('Redact JSON option values in the approval prompt: ' + $screen)
     $script:Reads = 0
     Assert-True ((Invoke-CommandFixture @('needs-z')).status -eq 'approval_required' -and $script:Reads -eq 1) 'Stop asking and take no action when the prompt cannot read.'
     $Session.Ui.Live = $false
