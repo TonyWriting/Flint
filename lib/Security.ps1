@@ -89,6 +89,12 @@ function Protect-FlintValue {
     if ($null -eq $Value) { return $null }
     if ($null -eq $Secrets) { $Secrets = @(Get-FlintSessionSecrets $Session) }
     if ($Value -is [string]) {
+        # A command option can carry JSON in one token, such as --patch={...}. Its value is redacted as JSON, and the
+        # whole token as text as before, so rules that key on the option name still apply.
+        if ($Value -cmatch '(?s)^(--?[A-Za-z][A-Za-z0-9-]*=)([[{].*)$') {
+            $option = $Matches[1]
+            return Protect-FlintText $Session ($option + (Protect-FlintValue $Session $Matches[2] -Untrusted:$Untrusted -Secrets $Secrets)) $Secrets
+        }
         # Responses arguments and tool outputs contain JSON inside JSON strings.
         # Redact decoded values so quotes and backslashes stay valid on repeated passes.
         if ($Value.TrimStart().StartsWith('{') -or $Value.TrimStart().StartsWith('[')) {

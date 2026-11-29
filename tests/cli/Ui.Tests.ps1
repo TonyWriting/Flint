@@ -111,6 +111,9 @@ try {
     $script:Writes = @()
     Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('patch', 'widgets', 'a', '--patch', '{"pass\u0077ord":"hunter2"}') } @{ status = 'ok'; exit_code = 0; output = 'patched' }
     Assert-True (-not (Get-UiText).Contains('hunter2')) ('Redact credential fields inside JSON arguments by their structure: ' + (Get-UiText))
+    $script:Writes = @()
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('patch', 'widgets', 'a', '--patch={"pass\u0077ord":"hunter2"}') } @{ status = 'ok'; exit_code = 0; output = 'patched' }
+    Assert-True (-not (Get-UiText).Contains('hunter2')) ('Redact credential fields in JSON written as an option value: ' + (Get-UiText))
 
     $script:Writes = @()
     $markdown = @'
