@@ -145,6 +145,25 @@ class Recorder {
     Assert-True ($result.status -eq 'ok' -and $result.verification_required -and -not $result.outcome_unknown) 'Require state verification after a successful scoped mutation.'
     $actual = ConvertFrom-Json -InputObject $result.output
     Assert-True ($actual[-1] -ceq $patch) 'Pass the reviewed JSON patch to the native process without shell interpolation.'
+    # Every verb that changes cluster state names its cluster, and namespaced changes their namespace.
+    foreach ($change in @(
+        @('set', 'image', 'deployment/web', 'web=nginx:1.27'), @('autoscale', 'deployment', 'web', '--max', '5'),
+        @('expose', 'deployment', 'web', '--port', '80'), @('run', 'probe', '--image', 'busybox'),
+        @('debug', 'web-0', '--image', 'busybox'), @('auth', 'reconcile', '--filename', 'rbac.yaml'),
+        @('taint', 'nodes', 'node-1', 'dedicated=ops:NoSchedule'), @('cordon', 'node-1'), @('uncordon', 'node-1'),
+        @('drain', 'node-1', '--ignore-daemonsets'), @('certificate', 'approve', 'csr-1')
+    )) {
+        Assert-True (Test-FlintKubectlMutation $change) ('Treat kubectl ' + $change[0] + ' as a change.')
+        Assert-Throws { Assert-FlintKubectlMutation $change } '*explicit --context*'
+        $scoped = @($change) + @('--context', 'cc-test')
+        if ($change[0] -cin @('cordon', 'uncordon', 'drain', 'certificate') -or $change[1] -ceq 'nodes') { Assert-FlintKubectlMutation $scoped }
+        else { Assert-Throws { Assert-FlintKubectlMutation $scoped } '*explicit --namespace*' }
+    }
+    foreach ($read in @(@('rollout', 'status', 'deployment/web'), @('auth', 'can-i', 'get', 'pods'), @('auth', 'whoami'))) {
+        Assert-True (-not (Test-FlintKubectlMutation $read)) ('Keep kubectl ' + $read[0] + ' ' + $read[1] + ' a read.')
+    }
+    $result = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('cordon', 'node-1', '--context', 'cc-test') }
+    Assert-True ($result.status -eq 'ok' -and $result.verification_required -and -not $result.outcome_unknown) ('Require state verification after a node change. ' + $result.output)
     # A credential plugin waiting for a device-code sign-in stops at the prompt instead of running into the timeout.
     $marker = Join-Path $TestRoot 'signed-in.marker'; $approval = Join-Path $TestRoot 'approve-sign-in.marker'
     function Reset-TestSignIn { foreach ($path in @($marker, $approval)) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue } }

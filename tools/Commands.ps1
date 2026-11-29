@@ -29,9 +29,12 @@ function Get-FlintKubectlOption {
 
 function Test-FlintKubectlMutation {
     param([string[]]$Arguments)
-    # rollout status and rollout history only read; every other listed verb changes cluster state.
+    # rollout status and rollout history only read, and auth changes RBAC only through reconcile; every other listed
+    # verb changes cluster state.
     if ($Arguments[0] -ceq 'rollout' -and $Arguments[1] -cin @('status', 'history')) { return $false }
-    return $Arguments[0] -cin @('patch', 'scale', 'rollout', 'delete', 'apply', 'replace', 'create', 'annotate', 'label', 'edit')
+    if ($Arguments[0] -ceq 'auth') { return $Arguments[1] -ceq 'reconcile' }
+    return $Arguments[0] -cin @('create', 'apply', 'replace', 'patch', 'edit', 'delete', 'label', 'annotate', 'set', 'scale',
+        'autoscale', 'rollout', 'expose', 'run', 'debug', 'taint', 'cordon', 'uncordon', 'drain', 'certificate')
 }
 
 function Assert-FlintKubectlMutation {
@@ -42,7 +45,8 @@ function Assert-FlintKubectlMutation {
     $context = Get-FlintKubectlOption $Arguments '--context'
     if (-not $context) { throw 'Resource changes require an explicit --context.' }
     $namespace = Get-FlintKubectlOption $Arguments '--namespace'
-    if (-not $namespace -and $Arguments[1] -cnotin @('node', 'nodes', 'namespace', 'namespaces')) {
+    # Nodes, namespaces and certificate signing requests are cluster-scoped; cordon, uncordon and drain name nodes.
+    if (-not $namespace -and $Arguments[0] -cnotin @('cordon', 'uncordon', 'drain', 'certificate') -and $Arguments[1] -cnotin @('node', 'nodes', 'namespace', 'namespaces')) {
         throw 'Namespaced resource changes require an explicit --namespace.'
     }
     if ($Arguments[0] -ceq 'edit') { throw 'Interactive kubectl edit is unavailable. Read the resource, then submit an explicit patch.' }
