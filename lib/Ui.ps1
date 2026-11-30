@@ -119,9 +119,11 @@ function Format-FlintJsonNode {
 function Get-FlintJsonLines {
     param([string]$Text)
     # JSON laid out as written: line breaks go only between members, so each line holds the exact text the command
-    # receives, quotes and escapes included. Returns nothing when the text is not JSON.
+    # receives, quotes and escapes included. Returns nothing when the text is not JSON: a string with an escape JSON does
+    # not define is split into tokens the parser rejects.
     if ($Text -notmatch '^\s*[[{]') { return }
-    $state = @{ text = $Text; next = 0; tokens = @([regex]::Matches($Text, '"(?:[^"\\]|\\.)*"|[\[\]{},:]|[^\s\[\]{},:"]+|\S')) }
+    $string = '"(?:[^"\\\x00-\x1f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"'
+    $state = @{ text = $Text; next = 0; tokens = @([regex]::Matches($Text, $string + '|[\[\]{},:]|[^\s\[\]{},:"]+|\S')) }
     try {
         $node = Read-FlintJsonNode $state 0
         if ($state.next -lt $state.tokens.Count) { return }

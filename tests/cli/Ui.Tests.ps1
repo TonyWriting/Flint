@@ -170,6 +170,10 @@ try {
     # Arguments that only look like JSON stay in the command line.
     $lines = @(Get-FlintApprovalCommandLines 'kubectl' @('get', 'pods', '-o', 'jsonpath={.items[*].metadata.name}', '--template={{.metadata.name}}', '{.status}', '["open"', '--selector', 'app in (web, api)', '[]'))
     Assert-True (($lines -join "`n") -ceq ("Command: kubectl get pods -o 'jsonpath={.items[*].metadata.name}' '--template={{.metadata.name}}' '{.status}' '[`"open`"' --selector 'app in (web, api)' <JSON below>`nArgument 10:`n  []")) ('Keep text that is not JSON in the command line: ' + ($lines -join "`n"))
+    foreach ($text in @('{"note":"\q"}', '["\u12XZ"]', '{"a":"\u00e9\n\/"}')) {
+        $expectedJson = $text -ceq '{"a":"\u00e9\n\/"}'
+        Assert-True ((@(Get-FlintJsonLines $text).Count -gt 0) -eq $expectedJson) ('Treat only JSON escapes as JSON: ' + $text)
+    }
     # An argument PowerShell would interpret is quoted, so distinct arguments never display alike.
     $q = [string][char]39
     foreach ($case in @(
