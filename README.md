@@ -8,7 +8,7 @@ Flint is an AI agent for locked-down Windows devices. It queries Azure and Kuber
 
 - **Lightweight**: Flint itself needs only the built-in Windows PowerShell 5.1 and runs under ConstrainedLanguage mode. The Azure and Kubernetes tools reuse the Azure CLI or Azure PowerShell and kubectl already on the device.
 - **Safe**: Reads run automatically under rules, and every other call waits for your approval, except file writes inside the working directory. Approval depends only on the actual call, and credentials are redacted before they are displayed, logged or sent to the model.
-- **Extensible**: The core provides general mechanisms, and teams add read-only rules, guarded resources and operating guides through plugins. Plugins contain only data: they can widen read-only queries but never allow changes.
+- **Pluggable**: The core provides general mechanisms, and teams add read-only rules, guarded resources and operating guides through plugins. Plugins contain only data: they can widen read-only queries but never allow changes.
 - **Verifiable**: Every session records a full trajectory that you can review or resume. When the outcome of a change is uncertain, Flint marks it and requires the actual state to be checked before continuing.
 
 ## Quick start
