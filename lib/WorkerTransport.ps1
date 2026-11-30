@@ -42,6 +42,7 @@ function Remove-FlintWorkerRequest {
 function Read-FlintWorkerResult {
     param([hashtable]$Worker, $Native)
     # process_ms runs from starting the worker to collecting its output; the worker reports its own parts.
+    # process_ms minus the worker's load_ms and run_ms is the cost of starting, exiting and waiting on the process.
     $timing = [ordered]@{ process_ms = $Native.duration_ms; worker = ConvertFrom-FlintTiming $Native.stdout }
     if ($Native.status -eq 'stopped') {
         return @{ status = 'stopped'; exit_code = $null; output = 'Stopped by the user before the tool finished. No result is available.'; retryable = $false; duration_ms = $Native.duration_ms; timing = $timing }

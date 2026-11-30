@@ -1,38 +1,40 @@
 # Flint
 
-Flint 是一个 AI Agent，在受限的 Windows 设备上查询 Azure 和 Kubernetes 配置、查看本地文件，并执行你批准的修改。
+English | [中文](README_ZH.md)
 
-## 设计原则
+Flint is an AI agent for locked-down Windows devices. It queries Azure and Kubernetes configuration, reads local files, and makes the changes you approve.
 
-- **轻量**：Flint 本身只需要系统自带的 Windows PowerShell 5.1，可以在 ConstrainedLanguage 下运行；Azure 和 Kubernetes 工具复用设备上已有的 Azure CLI 或 Azure PowerShell，以及 kubectl。
-- **安全**：只读操作按规则自动执行，其余调用都先经过你批准，工作目录内的文件写入除外。是否需要批准只看实际调用，凭据在显示、记录和发给模型前脱敏。
-- **可扩展**：内核提供通用机制，团队通过插件补充只读规则、受保护资源和操作指南。插件只包含数据，只能放宽只读查询，不能放行修改。
-- **可验证**：每个会话都记录完整轨迹，可以回看，也可以恢复。修改结果不确定时明确标出，并要求先核实实际状态再继续。
+## Design principles
 
-## 快速开始
+- **Lightweight**: Flint itself needs only the built-in Windows PowerShell 5.1 and runs under ConstrainedLanguage mode. The Azure and Kubernetes tools reuse the Azure CLI or Azure PowerShell and kubectl already on the device.
+- **Safe**: Reads run automatically under rules, and every other call waits for your approval, except file writes inside the working directory. Approval depends only on the actual call, and credentials are redacted before they are displayed, logged or sent to the model.
+- **Extensible**: The core provides general mechanisms, and teams add read-only rules, guarded resources and operating guides through plugins. Plugins contain only data: they can widen read-only queries but never allow changes.
+- **Verifiable**: Every session records a full trajectory that you can review or resume. When the outcome of a change is uncertain, Flint marks it and requires the actual state to be checked before continuing.
 
-运行 Flint 需要：
+## Quick start
 
-- Windows PowerShell 5.1，即系统自带的 `powershell.exe`。Flint 只支持这个版本。
-- 使用 Azure 工具时：Azure CLI，或 Azure PowerShell 的 `Az.Accounts` 模块。Flint 启动时复用它们已有的登录，需要时在终端中登录一次。
-- 使用 Kubernetes 工具时：PATH 中有 `kubectl`，并已配置好 kubeconfig。
+Flint needs:
+
+- Windows PowerShell 5.1, the built-in `powershell.exe`. Flint supports only this version.
+- For the Azure tools: Azure CLI, or the `Az.Accounts` module of Azure PowerShell. Flint reuses their existing sign-in at startup; sign in once in the terminal when needed.
+- For the Kubernetes tools: `kubectl` on PATH and a configured kubeconfig.
 
 ```powershell
 git clone https://github.com/TonyWriting/Flint.git
 cd Flint
 ```
 
-### 配置模型
+### Configure the model
 
-Flint 调用 Azure AI Foundry 的 Responses 接口，模型配置写在 `agent.ps1` 旁边的 `flint.ini` 中。
+Flint calls the Azure AI Foundry Responses API. The model settings live in `flint.ini` next to `agent.ps1`.
 
-团队提供了[配置文件夹](docs/Setup.md#配置文件夹)时，用它运行一次 `-Setup`。Flint 会生成 `flint.ini`、安装团队的插件，然后提示去哪里取 API key；把 key 粘贴到 `flint.ini` 中 `api_key =` 之后即可。
+If your team provides a [setup folder](docs/en/Setup.md#setup-folder), run `-Setup` with it once. Flint writes `flint.ini`, installs the team's plugins, then tells you where to get the API key; paste the key after `api_key =` in `flint.ini`.
 
 ```powershell
 powershell.exe -NoProfile -File .\agent.ps1 -Setup 'https://dev.azure.com/contoso/Project/_git/Repo?path=/team/flint'
 ```
 
-没有团队配置时，把 `flint.example.ini` 复制为 `flint.ini`，填写 Foundry 的 endpoint、部署名和 API key：
+Without a team setup, copy `flint.example.ini` to `flint.ini` and fill in the Foundry endpoint, deployment name and API key:
 
 ```ini
 [model]
@@ -43,13 +45,13 @@ reasoning_effort = high
 api_key = <your-key>
 ```
 
-### 启动
+### Start
 
 ```powershell
 powershell.exe -NoProfile -File .\agent.ps1
 ```
 
-**启动时的当前目录就是工作目录**：Flint 在这里读写文件，并把会话数据保存到其中的 `.flint/`。要在其他目录工作，先进入该目录，再用 `agent.ps1` 的路径启动。
+**The current directory at startup is the working directory**: Flint reads and writes files there and saves session data in its `.flint/` folder. To work in another directory, change to it first, then start Flint by the path of `agent.ps1`.
 
 ```powershell
 # Ask one question and exit.
@@ -62,39 +64,40 @@ powershell.exe -NoProfile -File .\agent.ps1 -Resume '<session-id>'
 powershell.exe -NoProfile -File .\agent.ps1 -NoAzure
 ```
 
-## 使用
+## Usage
 
-- `/help`：列出命令。
-- `/status`：查看模型、Azure 登录、上下文用量、插件和轨迹位置。
-- `/continue`（简写 `/c`）：继续被中止的任务。
-- 粘贴多行文本（如报错或日志）时，整段作为一条消息发送；最后一行没有换行时，按 Enter 发送。
-- `/exit`：退出。
-- `s`：Flint 工作时按下，停止当前任务，保留对话。
-- `Ctrl+C`：停止并退出，保存会话并显示继续用的 `-Resume` 命令。
+- `/help`: list commands.
+- `/status`: show the model, Azure sign-in, context usage, plugins and trajectory location.
+- `/continue` (or `/c`): continue an interrupted task.
+- Pasted multi-line text, such as an error or a log, is sent as one message; if the last line has no line break, press Enter to send it.
+- `/exit`: quit.
+- `s`: while Flint is working, stop the current task and keep the conversation.
+- `Ctrl+C`: stop and quit; Flint saves the session and shows the `-Resume` command to continue it.
 
-## 能做什么
+## What it can do
 
-| 工具 | 用途 |
+| Tool | Purpose |
 |---|---|
-| `list_files` | 分页列出目录 |
-| `read_file` | 分页读取文本文件 |
-| `search_text` | 在文件中搜索关键词 |
-| `write_file` | 新建或覆盖文本文件 |
-| `edit_file` | 替换文件中唯一匹配的一段文本 |
-| `create_directory` | 创建目录 |
-| `run_command` | 执行 `kubectl` 命令；目前只支持 kubectl，不运行其他程序或 shell 命令 |
-| `azure_request` | 调用 Azure Resource Manager REST API |
+| `list_files` | List a directory, page by page |
+| `read_file` | Read a text file, page by page |
+| `search_text` | Search files for text |
+| `write_file` | Create or overwrite a text file |
+| `edit_file` | Replace the one matching piece of text in a file |
+| `create_directory` | Create a directory |
+| `run_command` | Run a `kubectl` command; only kubectl is supported, not other programs or shell commands |
+| `azure_request` | Call the Azure Resource Manager REST API |
 
-读取类操作自动执行：文件读取与搜索、Azure GET、符合规则的 Resource Graph 查询，以及匹配已审核只读规则的 kubectl 命令。工作目录内的文件写入直接执行；其他修改，包括工作目录外的写入、其余的 kubectl 命令和 Azure 请求，都先展示完整内容，由你回答 `y/n`。凭据文件和 Flint 自身的代码受保护，模型无法改写。
+Reads run automatically: file reads and searches, Azure GET requests, Resource Graph queries that match the rules, and kubectl commands that match reviewed read-only rules. File writes inside the working directory run directly. Every other change, including writes outside the working directory, other kubectl commands and Azure requests, is shown in full and waits for your `y/n`. Credential files and Flint's own code are protected, so the model cannot rewrite them.
 
-## 文档
+## Documentation
 
-- [配置](docs/Setup.md)：`flint.ini` 的格式，团队配置文件夹与 `-Setup`。
-- [插件](docs/Plugins.md)：为特定平台补充只读规则、受保护资源和操作指南。
-- [工具与权限](docs/ToolPermissions.md)：自动执行与审批、kubectl、Azure 登录、受保护的路径。
-- [会话](docs/Sessions.md)：中止与继续、上下文预算、并行执行、轨迹和命令行参数。
-- [开发](docs/Development.md)：代码布局和测试。
+- [Setup](docs/en/Setup.md): the `flint.ini` format, team setup folders and `-Setup`.
+- [Plugins](docs/en/Plugins.md): read-only rules, guarded resources and operating guides for a specific platform.
+- [Tools and permissions](docs/en/ToolPermissions.md): automatic execution and approval, kubectl, Azure sign-in, protected paths.
+- [Sessions](docs/en/Sessions.md): stopping and continuing, the context budget, parallel execution, trajectories and command-line parameters.
+- [Development](docs/en/Development.md): code layout and tests.
+- [Writing documentation](docs/en/Documentation.md): what the documentation covers, and what is left to code comments and runtime messages.
 
-## 测试
+## Tests
 
-测试离线运行，不需要真实密钥，也不访问 Azure 或集群；运行方式见[开发](docs/Development.md#运行测试)。
+Tests run offline, with no real keys and no access to Azure or a cluster; see [Development](docs/en/Development.md#running-tests) for how to run them.

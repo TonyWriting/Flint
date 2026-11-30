@@ -38,5 +38,6 @@ $result = Protect-FlintValue $null $result
 Set-Content -LiteralPath $request.result_path -Value (ConvertTo-Json -InputObject $result -Depth 32 -Compress) -Encoding UTF8 -ErrorAction Stop
 # Standard output carries only these timings; the parent records them in the trajectory.
 $timing = [ordered]@{ load_ms = $loadMs; run_ms = Get-FlintElapsedMs $runStarted }
+# call_ms, the kubectl process or Azure HTTP request alone, is part of run_ms.
 if ($callMs -gt 0) { $timing.call_ms = $callMs }
 ConvertTo-Json -InputObject $timing -Compress
