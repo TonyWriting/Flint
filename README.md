@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/assets/flint-logo.png" alt="Flint" width="560" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flint-logo-dark.png" />
+    <img src="docs/assets/flint-logo.png" alt="Flint" width="560" />
+  </picture>
 </p>
 <h3 align="center">Lightweight, secure and pluggable AI agent for locked-down Windows devices.</h3>
 
@@ -10,8 +13,6 @@
   <a href="docs/en/ToolPermissions.md"><strong>Tools and permissions</strong></a> &nbsp;·&nbsp;
   <a href="README_ZH.md"><strong>简体中文</strong></a>
 </p>
-
-Flint queries Azure and Kubernetes configuration, reads local files, and makes the changes you approve.
 
 ## Design principles
 
@@ -29,7 +30,7 @@ Flint needs:
 - For the Kubernetes tools: `kubectl` on PATH and a configured kubeconfig.
 
 ```powershell
-git clone https://github.com/TonyWriting/Flint.git
+git clone --depth 1 https://github.com/TonyWriting/Flint.git
 cd Flint
 ```
 

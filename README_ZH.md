@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/assets/flint-logo.png" alt="Flint" width="560" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flint-logo-dark.png" />
+    <img src="docs/assets/flint-logo.png" alt="Flint" width="560" />
+  </picture>
 </p>
 <h3 align="center">面向受限 Windows 设备的轻量、安全、可插拔 AI Agent。</h3>
 
@@ -10,8 +13,6 @@
   <a href="docs/zh/ToolPermissions.md"><strong>工具与权限</strong></a> &nbsp;·&nbsp;
   <a href="README.md"><strong>English</strong></a>
 </p>
-
-Flint 在受限的 Windows 设备上查询 Azure 和 Kubernetes 配置、查看本地文件，并执行你批准的修改。
 
 ## 设计原则
 
@@ -29,7 +30,7 @@ Flint 在受限的 Windows 设备上查询 Azure 和 Kubernetes 配置、查看�
 - 使用 Kubernetes 工具时：PATH 中有 `kubectl`，并已配置好 kubeconfig。
 
 ```powershell
-git clone https://github.com/TonyWriting/Flint.git
+git clone --depth 1 https://github.com/TonyWriting/Flint.git
 cd Flint
 ```
 
