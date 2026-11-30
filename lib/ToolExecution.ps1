@@ -2,6 +2,7 @@ function Complete-FlintToolResult {
     param([hashtable]$Session, [string]$Name, $Parsed, [string]$CallId, [datetime]$Started, $Result)
     if (-not $Result) { $Result = @{ status = 'cancelled'; exit_code = $null; output = 'Tool interrupted; verify actual state before repeating any write.'; retryable = $false } }
     # Timing goes to the trajectory record; the model sees only the total duration.
+    # total_ms covers the whole call, including the wait for approval or sign-in.
     $timing = [ordered]@{ total_ms = Get-FlintElapsedMs $Started }
     if ($Result.timing -is [System.Collections.IDictionary]) { foreach ($part in @($Result.timing.Keys)) { $timing[$part] = $Result.timing[$part] } }
     # Variable names are case-insensitive: these loops must not reuse $Name.

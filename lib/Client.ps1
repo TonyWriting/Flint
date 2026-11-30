@@ -167,6 +167,8 @@ function Invoke-AgentResponse {
                 $native = Invoke-FlintProcess -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
                     -ArgumentList $arguments -TimeoutSec $remaining -WorkingDirectory $Session.Root -Session $Session -ModelApiKey $Session.ApiKey
                 # process_ms runs from starting the worker to collecting its output; the worker reports its own parts.
+                # process_ms minus the worker's load, request, serialize and http parts is the cost of starting,
+                # exiting and waiting on the process.
                 $timing.process_ms = $native.duration_ms
                 $timing.worker = ConvertFrom-FlintTiming $native.stdout
                 if ($native.status -eq 'stopped') { throw 'Stopped by the user.' }
@@ -195,6 +197,7 @@ function Invoke-AgentResponse {
                 if ($null -ne $response.output) { $response.output = @(foreach ($item in @($response.output)) { Join-FlintMessageParts $item }) }
             }
             $timing.read_ms = Get-FlintElapsedMs $readStarted
+            # attempt_ms covers this attempt; the event's duration_ms also covers earlier failed attempts and retry waits.
             $timing.attempt_ms = Get-FlintElapsedMs $attemptStarted
             # The trajectory event is redacted. The caller keeps a redacted copy and runs tool calls exactly as the model wrote them.
             Write-FlintEvent $Session 'model_response' @{ model_call = $Session.ModelCalls; attempt = $attempt + 1; duration_ms = Get-FlintElapsedMs $started; response = $response } -Timing $timing
