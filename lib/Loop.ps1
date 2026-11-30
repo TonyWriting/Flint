@@ -18,7 +18,7 @@ function Invoke-AgentTurn {
     $detail = ''
     $calls = @(); $completed = @{}
     $progress = @{ tool_count = 0 }; $modelCount = 0
-    $Session.StopRequested = $false; $Session.StopDeferred = $false
+    $Session.StopRequested = $false; $Session.StopDeferred = $false; $Session.Declined = $false
     Start-FlintTurnUi $Session
     try {
         if ($Session.LogFailed) { throw 'Trajectory is unavailable. Start a new session.' }
@@ -92,9 +92,9 @@ function Invoke-AgentTurn {
                     $result = Invoke-AgentTool $Session $call.name $call.arguments $call.call_id
                 }
                 Add-FlintToolOutput $Session $call.call_id $result $completed
-                # The user declined this call at the terminal, so the turn ends here: the next message says what to do
-                # instead, without first waiting for the model to reply to the decline. Calls after it are not run.
-                if ($result.status -eq 'denied') { $reason = 'declined'; return }
+                # The user answered n at the terminal, so the turn ends here: the next message says what to do instead,
+                # without first waiting for the model to reply to the decline. Calls after it are not run.
+                if ($Session.Declined) { $reason = 'declined'; return }
             }
             if ($progress.tool_count -ge $Session.MaxToolCalls) { $reason = 'tool_limit'; throw 'Tool-call limit reached. Results are retained; send /c to continue, or narrow the request.' }
         }
@@ -132,7 +132,7 @@ function Invoke-AgentTurn {
             total_reasoning_tokens = $Session.ReasoningTokens
         } -BestEffort
         Stop-FlintTurnUi $Session
-        $Session.StopRequested = $false
+        $Session.StopRequested = $false; $Session.Declined = $false
         if ($reason -eq 'cancelled') { Show-FlintInterruption $Session }
         if ($reason -eq 'interrupted') { Show-FlintStopped $Session }
         if ($reason -eq 'declined') { Show-FlintDeclined $Session }

@@ -248,6 +248,28 @@ class Recorder {
     foreach ($item in $Session.History) { if ($item.type -eq 'function_call_output') { $outputs[$item.call_id] = ConvertFrom-Json $item.output } }
     Assert-True ($outputs['signin-a'].status -eq 'sign_in_required' -and $outputs['signin-b'].output.Contains('Run this call again on its own') -and $script:SignInAnswers -eq $asked) 'Report a sign-in prompt from parallel reads without asking.'
     Reset-TestSignIn
+    # Answering n to the sign-in question ends the turn too: the user says next what to do instead.
+    $signInApproval = ${function:Read-FlintSignInApproval}; $agentResponse = ${function:Invoke-AgentResponse}
+    function Read-FlintSignInApproval { param($Session, $Arguments) $script:SignInAnswers++; return Read-FlintYesNo $Session }
+    function Read-Host { param($Prompt) return 'n' }
+    $script:TurnRequests = 0
+    function Invoke-AgentResponse {
+        param($Session, $Payload)
+        $script:TurnRequests++
+        $call = @{ type = 'function_call'; call_id = 'signin-turn'; name = 'run_command'; arguments = (ConvertTo-Json -Compress @{ executor = 'kubectl'; arguments = $read; purpose = 'Read the pods.' }) }
+        return @{ status = 'completed'; output = @($call) }
+    }
+    try {
+        $asked = $script:SignInAnswers
+        $turnAnswer = Invoke-AgentTurn $Session 'Read the pods.' 5
+        $stopped = @(Get-TestEvents | Where-Object { $_.event -eq 'turn_stopped' })[-1]
+        Assert-True ($null -eq $turnAnswer -and $script:TurnRequests -eq 1 -and $script:SignInAnswers -eq ($asked + 1) -and $stopped.data.reason -eq 'declined' -and -not (Test-Path -LiteralPath $marker)) 'End the turn when the user declines to sign in.'
+    } finally {
+        Set-Item -Path function:Read-FlintSignInApproval -Value $signInApproval
+        Set-Item -Path function:Invoke-AgentResponse -Value $agentResponse
+        Remove-Item -Path function:Read-Host
+    }
+    Reset-TestSignIn
     # A device-code prompt from a program inside the pod is that program's output, not a kubectl sign-in.
     $remote = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('exec', 'demo', '--context', 'cc-test', '--namespace', 'team', '--', 'az', 'login') }
     Assert-True ($remote.status -eq 'ok' -and $remote.output.Contains('remote output') -and $remote.output.Contains('REMOTE42')) ('Do not treat a prompt from inside the pod as a kubectl sign-in. ' + $remote.output)

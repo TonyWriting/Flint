@@ -153,7 +153,12 @@ function Read-FlintYesNo {
     while ($true) {
         try { $answer = Read-Host 'y/n' } catch { return $null }
         if ($null -eq $answer) { return $null }
-        if ($answer.Trim() -eq 'y' -or $answer.Trim() -eq 'n') { return $answer.Trim().ToLowerInvariant() }
+        $choice = $answer.Trim().ToLowerInvariant()
+        if ($choice -ceq 'y' -or $choice -ceq 'n') {
+            # Any n, to an approval or to a sign-in, ends the turn: the user is at the terminal and says next what to do.
+            if ($choice -ceq 'n' -and $Session) { $Session.Declined = $true }
+            return $choice
+        }
         # Any other answer is erased with the prompt line, so the question appears once. Moving the cursor needs ANSI,
         # because ConstrainedLanguage cannot set RawUI.CursorPosition; otherwise the prompt repeats on the next line.
         if ($Session.Ui.Live -and $Session.Ui.Ansi) {

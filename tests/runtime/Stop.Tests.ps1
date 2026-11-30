@@ -97,7 +97,8 @@ try {
     # A declined call ends the turn: the user answers next, so no model request waits on the decline.
     New-Item -ItemType Directory -Path (Join-Path $TestRoot 'outside') -Force | Out-Null
     $script:Declines = 0
-    function Read-FlintDirectoryApproval { param($Session, $Directory, $Target, $Operation) $script:Declines++; return 'n' }
+    function Read-Host { param($Prompt) $script:Declines++; return 'n' }
+    function Read-FlintDirectoryApproval { param($Session, $Directory, $Target, $Operation) return Read-FlintYesNo $Session }
     $outside = @{ type = 'function_call'; call_id = 'call_5'; name = 'write_file'; arguments = '{"path":"..\\outside\\declined.txt","content":"no"}' }
     $read6 = @{ type = 'function_call'; call_id = 'call_6'; name = 'read_file'; arguments = '{"path":"note.txt","start_line":1,"start_column":1,"max_lines":200,"json_path":null}' }
     $script:Responses = @(New-TestResponse @($outside, $read6))
