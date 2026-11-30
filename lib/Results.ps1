@@ -12,12 +12,16 @@ function Assert-FlintResultPath {
 
 function Assert-FlintResultJsonDepth {
     param($Value, [int]$Depth = 0)
+    # Only arrays and objects add depth, so other values are skipped without a call.
     if ($Value -is [array]) {
         if ($Depth -gt 100) { throw 'Response JSON exceeds the supported depth of 100.' }
-        foreach ($item in $Value) { Assert-FlintResultJsonDepth $item ($Depth + 1) }
+        foreach ($item in $Value) { if ($item -is [array] -or $item -is [pscustomobject]) { Assert-FlintResultJsonDepth $item ($Depth + 1) } }
     } elseif ($Value -is [pscustomobject]) {
         if ($Depth -gt 100) { throw 'Response JSON exceeds the supported depth of 100.' }
-        foreach ($property in $Value.PSObject.Properties) { Assert-FlintResultJsonDepth $property.Value ($Depth + 1) }
+        foreach ($property in $Value.PSObject.Properties) {
+            $child = $property.Value
+            if ($child -is [array] -or $child -is [pscustomobject]) { Assert-FlintResultJsonDepth $child ($Depth + 1) }
+        }
     }
 }
 
