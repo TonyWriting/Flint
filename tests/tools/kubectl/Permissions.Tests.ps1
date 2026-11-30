@@ -147,11 +147,22 @@ try {
         $reply = $script:Replies[0]; $script:Replies = @($script:Replies | Select-Object -Skip 1)
         return $reply
     }
-    $Session.Ui.Live = $true
-    $script:Replies = @('', 'yes', ' n ')
+    $Session.Ui.Live = $true; $Session.Ui.Ansi = $true
+    function Get-FlintTerminalWidth { return 80 }
+    # The prompt and a 100-character reply take two 80-column rows. A wide character that does not fit at the end of a
+    # row leaves its last column empty, so the third reply takes three rows.
+    $script:Replies = @('', 'yes', ('x' * 100), (('x' * 74) + [char]0x4E2D + ('x' * 79)), ' n ')
     $messages = @(& { Invoke-CommandFixture @('needs-y') } 6>&1)
     $screen = ($messages | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
-    Assert-True ($messages[-1].status -eq 'denied' -and $script:Reads -eq 3 -and $screen.Contains('Type y or n.')) 'Ask again after a bare Enter or another reply, until the answer is y or n.'
+    $escape = [string][char]27
+    $erased = @($messages | Where-Object { [string]$_ -ceq ($escape + '[1A' + $escape + '[0J' + "`r") }).Count
+    $erasedTwo = @($messages | Where-Object { [string]$_ -ceq ($escape + '[2A' + $escape + '[0J' + "`r") }).Count
+    $erasedThree = @($messages | Where-Object { [string]$_ -ceq ($escape + '[3A' + $escape + '[0J' + "`r") }).Count
+    Assert-True ($messages[-1].status -eq 'denied' -and $script:Reads -eq 5 -and $erased -eq 2 -and $erasedTwo -eq 1 -and $erasedThree -eq 1 -and -not $screen.Contains('Type y or n.')) 'Ask again after a bare Enter or another reply, erasing it so the question appears once.'
+    $Session.Ui.Ansi = $false
+    $script:Replies = @('maybe', 'n'); $script:Reads = 0
+    $messages = @(& { Invoke-CommandFixture @('needs-x') } 6>&1)
+    Assert-True ($messages[-1].status -eq 'denied' -and $script:Reads -eq 2 -and -not (($messages | ForEach-Object { [string]$_ }) -join '').Contains($escape)) 'Without ANSI, ask again on the next line.'
     Assert-True (@($script:PromptTexts | Where-Object { $_ -cne 'y/n' }).Count -eq 0) 'Offer no default answer.'
     $script:Replies = @('Y'); $script:Reads = 0
     Assert-True ((Invoke-CommandFixture @('needs-y')).status -eq 'ok' -and $script:Reads -eq 1) 'Read consent through the main-process terminal prompt.'
