@@ -148,13 +148,20 @@ function Get-FlintReadOnlyRuleSource {
 }
 
 function Read-FlintYesNo {
+    param([hashtable]$Session)
     # A stray Enter must not decide, so the question repeats until the answer is y or n.
     while ($true) {
         try { $answer = Read-Host 'y/n' } catch { return $null }
         if ($null -eq $answer) { return $null }
-        $answer = $answer.Trim()
-        if ($answer -eq 'y' -or $answer -eq 'n') { return $answer.ToLowerInvariant() }
-        Write-Host 'Type y or n.' -ForegroundColor Yellow
+        if ($answer.Trim() -eq 'y' -or $answer.Trim() -eq 'n') { return $answer.Trim().ToLowerInvariant() }
+        # Any other answer is erased with the prompt line, so the question appears once. Moving the cursor needs ANSI,
+        # because ConstrainedLanguage cannot set RawUI.CursorPosition; otherwise the prompt repeats on the next line.
+        if ($Session.Ui.Live -and $Session.Ui.Ansi) {
+            # The prompt "y/n: " and a long answer can wrap onto more lines.
+            $rows = 1; $columns = 5 + (Get-FlintDisplayWidth $answer); $width = Get-FlintTerminalWidth
+            while ($columns -gt $width) { $rows++; $columns -= $width }
+            Write-Host ([string][char]27 + '[' + $rows + 'A' + [char]27 + '[0J' + "`r") -NoNewline
+        }
     }
 }
 
@@ -166,7 +173,7 @@ function Read-FlintDirectoryApproval {
     Write-Host ''
     Write-Host (Protect-FlintText $Session ('Operation: ' + $Operation + ' ' + $Target)) -ForegroundColor Yellow
     Write-Host (Protect-FlintText $Session ('Allow writes in this directory and its descendants for this session: ' + $Directory)) -ForegroundColor Yellow
-    return Read-FlintYesNo
+    return Read-FlintYesNo $Session
 }
 
 function Resolve-FlintFilePermission {
@@ -211,7 +218,7 @@ function Read-FlintCommandApproval {
         if ($Invocation.environment[$name]) { Write-Host (Protect-FlintText $Session ($name + ': ' + $Invocation.environment[$name])) }
     }
     Write-Host 'This command is not on the read-only list and may make changes. Allow this exact invocation for this session?' -ForegroundColor Yellow
-    return Read-FlintYesNo
+    return Read-FlintYesNo $Session
 }
 
 function Read-FlintSignInApproval {
@@ -223,7 +230,7 @@ function Read-FlintSignInApproval {
     Write-Host 'kubectl needs you to sign in: its kubeconfig credential plugin asked for an interactive sign-in.' -ForegroundColor Yellow
     Write-Host (Protect-FlintText $Session ('Flint can run this read here, and the plugin shows how to sign in: kubectl ' + ($Arguments -join ' '))) -ForegroundColor Yellow
     Write-Host 'Sign in now? The plugin keeps the sign-in until it expires.' -ForegroundColor Yellow
-    return Read-FlintYesNo
+    return Read-FlintYesNo $Session
 }
 
 function Resolve-FlintCommandPermission {
