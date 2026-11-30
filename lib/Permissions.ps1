@@ -162,9 +162,13 @@ function Read-FlintYesNo {
         # Any other answer is erased with the prompt line, so the question appears once. Moving the cursor needs ANSI,
         # because ConstrainedLanguage cannot set RawUI.CursorPosition; otherwise the prompt repeats on the next line.
         if ($Session.Ui.Live -and $Session.Ui.Ansi) {
-            # The prompt "y/n: " and a long answer can wrap onto more lines.
-            $rows = 1; $columns = 5 + (Get-FlintDisplayWidth $answer); $width = Get-FlintTerminalWidth
-            while ($columns -gt $width) { $rows++; $columns -= $width }
+            # The prompt "y/n: " and a long answer can wrap onto more rows. A wide character that does not fit at the
+            # end of a row moves to the next one, so rows are counted character by character.
+            $rows = 1; $column = 5; $width = Get-FlintTerminalWidth
+            foreach ($unit in @(Get-FlintDisplayUnits $answer)) {
+                if ($column + $unit.Width -gt $width) { $rows++; $column = 0 }
+                $column += $unit.Width
+            }
             Write-Host ([string][char]27 + '[' + $rows + 'A' + [char]27 + '[0J' + "`r") -NoNewline
         }
     }
