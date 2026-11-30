@@ -146,8 +146,10 @@ function Protect-FlintValue {
     if ($Value -is [System.Collections.IDictionary]) { $members = @(foreach ($key in @($Value.Keys)) { @{ Name = $key; Value = $Value.$key } }) }
     else { $members = $Value.PSObject.Properties }
     # Kubernetes keeps an environment variable's name and value in sibling fields, and a Secret's values under data and stringData.
-    $secretValue = $Value.name -is [string] -and $Value.name -match $SecretName
-    $secretData = $Value.kind -ceq 'Secret'
+    # Like a field name, each is matched as written and with control sequences removed, as it would display.
+    $sibling = $Value.name; $kind = $Value.kind
+    $secretValue = $sibling -is [string] -and ($sibling -match $SecretName -or ($sibling -match $Trigger -and (Protect-FlintText $Session $sibling $Secrets) -match $SecretName))
+    $secretData = $kind -is [string] -and ($kind -ceq 'Secret' -or ($kind -match $Trigger -and (Protect-FlintText $Session $kind $Secrets) -ceq 'Secret'))
     foreach ($member in $members) {
         $name = $member.Name; $item = $member.Value
         $safeName = [string]$name
@@ -155,9 +157,16 @@ function Protect-FlintValue {
         if (-not $Untrusted -and $name -ceq 'encrypted_content' -and $Value.type -ceq 'reasoning') {
             # Service-issued reasoning state goes back unchanged; a pattern match inside it would break every later request.
             $safe[$safeName] = $item
-        } elseif ($secretData -and $name -cin @('data', 'stringData') -and $item -is [pscustomobject]) {
-            $keys = [ordered]@{}
-            foreach ($entry in $item.PSObject.Properties) { $keys[(Protect-FlintText $Session $entry.Name $Secrets)] = '[redacted]' }
+        } elseif ($secretData -and $name -cin @('data', 'stringData') -and $null -ne $item) {
+            # A Secret keeps its keys, so the model can see what it holds, but never its values.
+            $keys = '[redacted]'
+            if ($item -is [System.Collections.IDictionary]) { $entries = @($item.Keys) }
+            elseif ($item -is [pscustomobject]) { $entries = @(foreach ($entry in $item.PSObject.Properties) { $entry.Name }) }
+            else { $entries = $null }
+            if ($null -ne $entries) {
+                $keys = [ordered]@{}
+                foreach ($entry in $entries) { $keys[(Protect-FlintText $Session ([string]$entry) $Secrets)] = '[redacted]' }
+            }
             $safe[$safeName] = $keys
         } elseif (($secretValue -and $name -ceq 'value') -or $name -match $SecretName -or $safeName -match $SecretName) {
             # The cleaned name is checked too: control sequences removed from a name must not hide a credential field.

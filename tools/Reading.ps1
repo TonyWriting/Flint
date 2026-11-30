@@ -88,6 +88,11 @@ function Select-FlintJsonValue {
             # Selection drops the field names above the value, so a credential field on the path redacts it here,
             # before anything below it, such as property names in an error, can reach the output.
             if ($name -match $secretName -or (Protect-FlintText $null $name) -match $secretName) { return '[redacted]' }
+            # Selection also drops the context of Protect-FlintValue's Kubernetes rules: a value whose sibling name looks
+            # like a credential, and the data and stringData of a Secret, are redacted here.
+            $sibling = $current.name; $kind = $current.kind
+            if ($name -ceq 'value' -and $sibling -is [string] -and ($sibling -match $secretName -or (Protect-FlintText $null $sibling) -match $secretName)) { return '[redacted]' }
+            if ($name -cin @('data', 'stringData') -and $kind -is [string] -and ($kind -ceq 'Secret' -or (Protect-FlintText $null $kind) -ceq 'Secret')) { return '[redacted]' }
             $current = $property[0].Value
         }
         $at += $token

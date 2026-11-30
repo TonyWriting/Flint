@@ -90,6 +90,12 @@ try {
         $secret = Invoke-TestTool read_file @{ path = 'settings.json'; json_path = $selection }
         Assert-True ($secret.status -eq 'ok' -and $secret.output -ceq '[redacted]') ('Redact a value selected below a credential field: ' + $selection + ' -> ' + $secret.output)
     }
+    # Selection keeps the Kubernetes context: a credential-named variable and the data of a Secret.
+    Set-Content -LiteralPath (Join-Path $Session.Root 'workload.json') -Encoding UTF8 -Value '{"env":[{"name":"DB_PASSWORD","value":"private-env-value"},{"name":"LOG_LEVEL","value":"debug"}],"items":[{"kind":"Secret","metadata":{"name":"tls"},"data":{"note":"cHJpdmF0ZS1kYXRh"},"stringData":{"note":"private-string-data"}}]}'
+    foreach ($case in @(@('env[0].value', '[redacted]'), @('env[1].value', 'debug'), @('items[0].stringData', '[redacted]'), @('items[0].data.note', '[redacted]'), @('items[0].metadata.name', 'tls'))) {
+        $selected = Invoke-TestTool read_file @{ path = 'workload.json'; json_path = $case[0] }
+        Assert-True ($selected.status -eq 'ok' -and $selected.output -ceq $case[1]) ('Keep the Kubernetes redaction context in a selection: ' + $case[0] + ' -> ' + $selected.output)
+    }
     # A selected string can hold JSON with credential objects or arrays inside.
     Set-Content -LiteralPath (Join-Path $Session.Root 'embedded.json') -Encoding UTF8 -Value '{"object":"{\"token\":{\"first\":\"leak-one\",\"second\":\"leak-two\"}}","array":"[{\"password\":[\"leak-three\",\"leak-four\"]},\"kept\"]"}'
     foreach ($selection in @('object', 'array')) {

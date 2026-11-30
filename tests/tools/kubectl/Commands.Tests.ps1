@@ -150,6 +150,10 @@ class Recorder {
     $secret = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"kind":"List","items":[{"kind":"Secret","metadata":{"name":"tls"},"data":{"tls.key":"cHJpdmF0ZS1kYXRh"},"stringData":{"note":"private-string-data"}}]}') -Untrusted) -Depth 8 -Compress
     Assert-True (-not $secret.Contains('cHJpdmF0ZS1kYXRh') -and -not $secret.Contains('private-string-data') -and $secret.Contains('"tls.key":"[redacted]"') -and $secret.Contains('"name":"tls"')) ('Redact every value of a Secret and keep its keys: ' + $secret)
     $camel = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"dbPassword":"private-camel-value","appSecret":"private-app-secret","$skipToken":"page-2","nextToken":"page-3"}') -Untrusted) -Compress
+    # A control sequence in the sibling name or kind does not hide them, and dictionaries are handled like decoded JSON.
+    $escape = [string][char]27
+    $hidden = ConvertTo-Json -InputObject (Protect-FlintValue $null @(@{ name = ('DB_PASS' + $escape + '[0mWORD'); value = 'private-esc-value' }, @{ kind = ('Se' + $escape + '[0mcret'); data = @{ note = 'private-dictionary-data' } })) -Depth 8 -Compress
+    Assert-True (-not $hidden.Contains('private-esc-value') -and -not $hidden.Contains('private-dictionary-data') -and $hidden.Contains('"note":"[redacted]"')) ('Redact through control sequences and in dictionaries: ' + $hidden)
     Assert-True (-not $camel.Contains('private-camel-value') -and -not $camel.Contains('private-app-secret') -and $camel.Contains('page-2') -and $camel.Contains('page-3')) ('Redact camelCase password and secret fields, and keep paging tokens: ' + $camel)
     Assert-True ((Protect-FlintValue $null '--overrides={"spec":{"replicas":2}}') -ceq '--overrides={"spec":{"replicas":2}}') 'Keep an option value without credentials as written.'
     Assert-True (-not ([string](Protect-FlintValue $null '--password=[private-bracket-value]')).Contains('private-bracket-value')) 'Keep text redaction for an option value that is not JSON.'
