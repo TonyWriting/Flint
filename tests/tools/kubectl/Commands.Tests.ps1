@@ -84,6 +84,12 @@ class Recorder {
             Console.Write("{\n    \"kind\": \"Note\",\n    \"password\": \"private-dup-value\",\n    \"password\": \"[redacted]\"\n}\n");
             return 0;
         }
+        if (args.Length > 0 && args[0] == "envwarn") {
+            // JSON whose credential only structural redaction finds, with a warning on stderr.
+            Console.Write("{\"env\":[{\"name\":\"DB_PASSWORD\",\"value\":\"private-env-stdout\"}]}");
+            Console.Error.Write("Warning: fixture deprecation notice.");
+            return 0;
+        }
         if (args.Length > 1 && args[0] == "get" && args[1] == "deployments") {
             Console.Write("{\"kind\":\"DeploymentList\",\"metadata\":{\"continue\":\"next-page\"},\"items\":[{\"name\":\"first\",\"padding\":\"" + new string('x', 600000) + "\"},{\"name\":\"last-record\",\"password\":\"private-value\"}]}");
             Console.Error.Write("Fixture warning on stderr.");
@@ -125,6 +131,8 @@ class Recorder {
     Assert-True ($result.item_count -eq 2 -and $result.next_continue -ceq 'next-page') 'Expose Kubernetes list counts and continuation separately from previews.'
     Assert-True (-not $saved.Contains('private-value') -and $data.items[1].password -ceq '[redacted]') 'Apply the existing redaction before persisting command results.'
     Assert-True ((Get-Content -LiteralPath $result.stderr_result_path -Raw).Contains('Fixture warning')) 'Preserve diagnostic stderr separately.'
+    $warned = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('envwarn') }
+    Assert-True ($warned.status -eq 'ok' -and -not $warned.output.Contains('private-env-stdout') -and $warned.output.Contains('fixture deprecation notice') -and -not (Get-Content -LiteralPath $warned.result_path -Raw).Contains('private-env-stdout')) ('Keep structural redaction of JSON on stdout when stderr also has output: ' + $warned.output)
     $search = Invoke-TestTool search_text @{ path = $result.result_path; keyword = 'last-record' }
     Assert-True ($search.status -eq 'ok' -and $search.matches_returned -eq 1) 'Search the saved command response past the preview boundary.'
     # The model searches what it saw in the preview, so the saved file keeps kubectl's own formatting.
@@ -143,6 +151,20 @@ class Recorder {
     # Values that hold no redaction marker skip the full redaction, so Flint's own credentials must still be caught there.
     $plain = ConvertTo-Json -InputObject (Protect-FlintValue $null @{ list = @('kept', 'Zq9-plain-credential'); note = 'id Zq9-plain-credential'; count = 3 } -Secrets @('Zq9-plain-credential')) -Depth 8 -Compress
     Assert-True (-not $plain.Contains('Zq9-plain-credential') -and $plain.Contains('"kept"') -and $plain.Contains('"count":3')) ('Redact a credential that holds no marker inside arrays and objects: ' + $plain)
+    # Kubernetes keeps an environment variable's name and value in sibling fields.
+    $pod = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"env":[{"name":"DB_PASSWORD","value":"private-env-value"},{"name":"LOG_LEVEL","value":"debug"},{"name":"API_TOKEN","valueFrom":{"secretKeyRef":{"name":"app","key":"token"}}}]}') -Untrusted) -Depth 8 -Compress
+    Assert-True (-not $pod.Contains('private-env-value') -and $pod.Contains('"debug"') -and $pod.Contains('"secretKeyRef":{"name":"app","key":"token"}')) ('Redact the value of an environment variable named like a credential: ' + $pod)
+    # A Secret keeps its keys, so the model can see what it holds, but never its values.
+    $secret = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"kind":"List","items":[{"kind":"Secret","metadata":{"name":"tls"},"data":{"tls.key":"cHJpdmF0ZS1kYXRh"},"stringData":{"note":"private-string-data"}}]}') -Untrusted) -Depth 8 -Compress
+    Assert-True (-not $secret.Contains('cHJpdmF0ZS1kYXRh') -and -not $secret.Contains('private-string-data') -and $secret.Contains('"tls.key":"[redacted]"') -and $secret.Contains('"name":"tls"')) ('Redact every value of a Secret and keep its keys: ' + $secret)
+    $camel = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"dbPassword":"private-camel-value","appSecret":"private-app-secret","$skipToken":"page-2","nextToken":"page-3"}') -Untrusted) -Compress
+    # A control sequence in the sibling name or kind does not hide them, and dictionaries are handled like decoded JSON.
+    $escape = [string][char]27
+    $hidden = ConvertTo-Json -InputObject (Protect-FlintValue $null @(@{ name = ('DB_PASS' + $escape + '[0mWORD'); value = 'private-esc-value' }, @{ kind = ('Se' + $escape + '[0mcret'); data = @{ note = 'private-dictionary-data' } })) -Depth 8 -Compress
+    Assert-True (-not $hidden.Contains('private-esc-value') -and -not $hidden.Contains('private-dictionary-data') -and $hidden.Contains('"note":"[redacted]"')) ('Redact through control sequences and in dictionaries: ' + $hidden)
+    $keys = ConvertTo-Json -InputObject (Protect-FlintValue $null @(@{ name = 'DB_PASSWORD'; ('val' + $escape + '[0mue') = 'private-key-value' }, @{ kind = 'Secret'; ('da' + $escape + '[0mta') = @{ note = 'private-key-data' } })) -Depth 8 -Compress
+    Assert-True (-not $keys.Contains('private-key-value') -and -not $keys.Contains('private-key-data')) ('Redact a value or data field whose own name hides behind a control sequence: ' + $keys)
+    Assert-True (-not $camel.Contains('private-camel-value') -and -not $camel.Contains('private-app-secret') -and $camel.Contains('page-2') -and $camel.Contains('page-3')) ('Redact camelCase password and secret fields, and keep paging tokens: ' + $camel)
     Assert-True ((Protect-FlintValue $null '--overrides={"spec":{"replicas":2}}') -ceq '--overrides={"spec":{"replicas":2}}') 'Keep an option value without credentials as written.'
     Assert-True (-not ([string](Protect-FlintValue $null '--password=[private-bracket-value]')).Contains('private-bracket-value')) 'Keep text redaction for an option value that is not JSON.'
     $split = '{"note":"' + $Session.ApiKey.Substring(0, 4) + '\u001b[0m' + $Session.ApiKey.Substring(4) + '"}'
