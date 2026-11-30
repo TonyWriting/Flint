@@ -36,7 +36,7 @@ cd Flint
 
 ### Configure the model
 
-Flint calls the Azure AI Foundry Responses API. The model settings live in `flint.ini` next to `agent.ps1`.
+Flint calls the Microsoft Foundry Responses API. The model settings live in `flint.ini` next to `agent.ps1`.
 
 If your team provides a [setup folder](docs/en/Setup.md#setup-folder), run `-Setup` with it once. Flint writes `flint.ini`, installs the team's plugins, then tells you where to get the API key; paste the key after `api_key =` in `flint.ini`.
 
