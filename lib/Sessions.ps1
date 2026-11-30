@@ -1,3 +1,31 @@
+function Get-FlintInstallCommit {
+    param([string]$InstallRoot)
+    # The commit of a git clone, read from the files git keeps instead of starting git. Null for any other installation.
+    $git = Join-Path $InstallRoot '.git'
+    $commit = '^[0-9a-f]{40}(?:[0-9a-f]{24})?$'
+    try {
+        $head = [string](Get-Content -LiteralPath (Join-Path $git 'HEAD') -TotalCount 1 -Encoding UTF8 -ErrorAction Stop)
+        if ($head -cmatch $commit) { return $head }
+        # Git refuses control characters, spaces and ~^:?*[\ in ref names; .. would leave the repository.
+        if ($head -cnotmatch '^ref: (refs/[^\x00-\x20\x7f~^:?*\[\\]+)$' -or $head.Contains('..')) { return $null }
+        $ref = $Matches[1]
+        # Characters that Windows file names cannot hold leave a ref only in packed-refs.
+        $loose = $false
+        try { $loose = Test-Path -LiteralPath (Join-Path $git $ref.Replace('/', '\')) -PathType Leaf } catch { }
+        if ($loose) {
+            $value = [string](Get-Content -LiteralPath (Join-Path $git $ref.Replace('/', '\')) -TotalCount 1 -Encoding UTF8 -ErrorAction Stop)
+            if ($value -cmatch $commit) { return $value }
+            return $null
+        }
+        # git gc moves refs into packed-refs, one "<commit> <ref>" line each.
+        foreach ($line in @(Get-Content -LiteralPath (Join-Path $git 'packed-refs') -Encoding UTF8 -ErrorAction Stop)) {
+            $parts = ([string]$line).Split(' ')
+            if ($parts.Count -eq 2 -and $parts[1] -ceq $ref -and $parts[0] -cmatch $commit) { return $parts[0] }
+        }
+    } catch { }
+    return $null
+}
+
 function New-AgentSession {
     param(
         [string]$ConfigFile,
@@ -79,7 +107,7 @@ function New-AgentSession {
         $session.LastRequestChars = $null; $session.TrimmedChars = 0L
     }
     # Instructions and tools are logged once per process; model requests reference them.
-    Write-FlintEvent $session $startEvent @{
+    $startData = @{
         root = $session.Root; model = $session.Model; language_mode = [string]$ExecutionContext.SessionState.LanguageMode
         powershell_version = [string]$PSVersionTable.PSVersion; request_timeout_sec = $RequestTimeoutSec
         tool_timeout_sec = $ToolTimeoutSec; max_tool_calls = $MaxToolCalls; max_parallel_tools = $MaxParallelTools
@@ -87,6 +115,10 @@ function New-AgentSession {
         resumed_from = $Resume; instructions = $session.Instructions; tools = $session.Tools
         plugins = @(Get-FlintPluginRecords $session.Plugins); plugin_errors = @($session.PluginErrors)
     }
+    # The commit is read from .git, without git itself; an installation that is not a git clone records none.
+    $commit = Get-FlintInstallCommit $installRoot
+    if ($commit) { $startData.flint_commit = $commit }
+    Write-FlintEvent $session $startEvent $startData
     Write-FlintCheckpoint $session
     return $session
 }

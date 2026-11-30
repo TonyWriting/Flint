@@ -40,6 +40,30 @@ try {
     $resumed = $again
     $events = @(Get-TestEvents $resumed.TrajectoryPath)
     Assert-True (@($events | Where-Object { $_.event -eq 'session_started' }).Count -eq 1 -and @($events | Where-Object { $_.event -eq 'session_resumed' }).Count -eq 2) 'Distinguish session creation from continuation.'
+    # Each start and resume records the Flint commit it ran on, read from the files git keeps.
+    $commit = Get-FlintInstallCommit $RepoRoot
+    if (Test-Path -LiteralPath (Join-Path $RepoRoot '.git\HEAD') -PathType Leaf) { Assert-True ($commit -cmatch '^[0-9a-f]{40}$') ('Find the commit of a git clone: ' + $commit) }
+    Assert-True (@($events | Where-Object { $_.event -in @('session_started', 'session_resumed') -and $_.data.flint_commit -cne $commit }).Count -eq 0) 'Record the Flint commit at every start and resume.'
+    $clone = Join-Path $TestRoot 'clone'
+    New-Item -ItemType Directory -Path (Join-Path $clone '.git\refs\heads\feature') -Force | Out-Null
+    $head = Join-Path $clone '.git\HEAD'
+    Set-Content -LiteralPath $head -Value 'ref: refs/heads/feature/x' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $clone '.git\refs\heads\feature\x') -Value ('a' * 40) -Encoding ASCII
+    Assert-True ((Get-FlintInstallCommit $clone) -ceq ('a' * 40)) 'Follow HEAD to the commit of its branch.'
+    Remove-Item -LiteralPath (Join-Path $clone '.git\refs\heads\feature\x')
+    Set-Content -LiteralPath (Join-Path $clone '.git\packed-refs') -Value @('# pack-refs with: peeled fully-peeled sorted', (('b' * 40) + ' refs/heads/feature/x'), (('c' * 40) + ' refs/heads/main')) -Encoding ASCII
+    Assert-True ((Get-FlintInstallCommit $clone) -ceq ('b' * 40)) 'Find a branch that git gc packed.'
+    Set-Content -LiteralPath $head -Value ('d' * 40) -Encoding ASCII
+    Assert-True ((Get-FlintInstallCommit $clone) -ceq ('d' * 40)) 'Read a detached HEAD.'
+    # Git writes ref names as UTF-8 without a byte order mark; a branch name can hold + and other letters.
+    Set-Content -LiteralPath $head -Encoding Byte -Value ([byte[]](@([int[]][char[]]'ref: refs/heads/feature/a+caf') + @(195, 169)))
+    Set-Content -LiteralPath (Join-Path $clone ('.git\refs\heads\feature\a+caf' + [char]233)) -Value ('e' * 40) -Encoding ASCII
+    Assert-True ((Get-FlintInstallCommit $clone) -ceq ('e' * 40)) 'Follow a branch whose name holds + and a non-ASCII letter.'
+    Set-Content -LiteralPath $head -Value 'ref: refs/heads/feature/a|b' -Encoding ASCII
+    Add-Content -LiteralPath (Join-Path $clone '.git\packed-refs') -Value (('f' * 40) + ' refs/heads/feature/a|b') -Encoding ASCII
+    Assert-True ((Get-FlintInstallCommit $clone) -ceq ('f' * 40)) 'Find a packed branch whose name cannot be a Windows file name.'
+    Set-Content -LiteralPath $head -Value 'ref: refs/heads/../../../outside' -Encoding ASCII
+    Assert-True ($null -eq (Get-FlintInstallCommit $clone) -and $null -eq (Get-FlintInstallCommit $WorkRoot)) 'Record no commit for a reference outside the clone or outside a clone.'
     for ($i = 0; $i -lt $events.Count; $i++) {
         Assert-True ($events[$i].sequence -eq ($i + 1) -and $events[$i].session_id -ceq $Session.Id) 'Keep one session ID and a continuous sequence in the trajectory.'
         Assert-True ($events[$i].elapsed_ms -ge 0) 'Keep elapsed time nonnegative after resume.'
@@ -60,5 +84,12 @@ try {
     $gap.History = @(@{ role = 'user'; content = 'First.' }, @{ role = 'user'; content = 'Second.' }); $gap.HistoryLogged = 1
     Write-FlintCheckpoint $gap
     Assert-Throws { Read-FlintSession $gap.Id $directory $WorkRoot } '*inconsistent*'
+    $originalCommit = ${function:Get-FlintInstallCommit}
+    function Get-FlintInstallCommit { return $null }
+    try {
+        $unversioned = New-TestSession
+        $start = @(Get-TestEvents $unversioned.TrajectoryPath | Where-Object { $_.event -eq 'session_started' })[0]
+        Assert-True ($null -ne $start -and 'flint_commit' -cnotin @($start.data.PSObject.Properties | ForEach-Object { $_.Name })) 'Leave out the commit when Flint does not run from a git clone.'
+    } finally { Set-Item -Path function:Get-FlintInstallCommit -Value $originalCommit }
     Write-Host 'All session tests passed.'
 } finally { Remove-TestFixture }
