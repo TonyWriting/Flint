@@ -32,7 +32,7 @@ Flint 按 token 记账：模型服务每次返回这次请求实际用了多少 
 
 ## 轨迹
 
-Flint 把会话记录为**轨迹**，默认保存在工作目录的 `.flint/trajectories/`，每个会话一个文件，每行一个事件，只追加不修改。轨迹记录对话、工具调用、审批、重试和 token 用量，开头的 `session_started` 事件还记录 Flint 安装目录所在的 Git commit（`flint_commit`），分析轨迹时可以对应到代码版本；凭据在写入前脱敏，API key 不会写入。`-TrajectoryDirectory` 可以更改轨迹位置，Azure 和 kubectl 的结果文件仍保存在工作目录的 `.flint/results/`。轨迹无法写入时，Flint 停止后续动作。`-Resume <session-id>` 从轨迹恢复对话和用量，需要在原来的工作目录中运行；恢复的会话使用当前安装的插件，并且不带之前的审批。工作目录是 Git 仓库时，把 `.flint/` 加入它的 `.gitignore`。
+Flint 把会话记录为**轨迹**，默认保存在工作目录的 `.flint/trajectories/`，每个会话一个文件，每行一个事件，只追加不修改。轨迹记录对话、工具调用、审批、重试和 token 用量，开头的 `session_started` 事件还记录 Flint 安装目录所在的 Git commit（`flint_commit`），分析轨迹时可以对应到代码版本。这个值直接从 `.git` 目录读取，不需要安装 git；Flint 不是从 Git 克隆运行时没有这一项。凭据在写入前脱敏，API key 不会写入。`-TrajectoryDirectory` 可以更改轨迹位置，Azure 和 kubectl 的结果文件仍保存在工作目录的 `.flint/results/`。轨迹无法写入时，Flint 停止后续动作。`-Resume <session-id>` 从轨迹恢复对话和用量，需要在原来的工作目录中运行；恢复的会话使用当前安装的插件，并且不带之前的审批。工作目录是 Git 仓库时，把 `.flint/` 加入它的 `.gitignore`。
 
 每个事件都带时间戳。`model_response` 和 `tool_finished` 事件另有一个与 `data` 并列的 `timing` 字段，记录耗时分解，用来判断慢在哪一步：
 

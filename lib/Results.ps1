@@ -25,6 +25,27 @@ function Assert-FlintResultJsonDepth {
     }
 }
 
+function Format-FlintJsonIndent {
+    param([string]$Json)
+    # Saved JSON is indented by 2 spaces per level. kubectl indents by 4, and Windows PowerShell indents a nested value to
+    # the column of its key, which nearly doubled a redacted 370 KB result. In both, each line holds one member or one
+    # bracket, and strings never span lines, so only the spaces before a line, and the second space PowerShell writes
+    # after a key, change. JSON on one line stays as it is.
+    $Json = $Json -replace '(?m)^([ ]*"(?:[^"\\\r\n]|\\.)*"):  ', '$1: '
+    $pads = @('')
+    $depth = 0
+    $lines = foreach ($line in ($Json -split '\r?\n')) {
+        $content = $line.TrimStart()
+        if ($content.Length -eq 0) { continue }
+        if (($content[0] -eq ']' -or $content[0] -eq '}') -and $depth -gt 0) { $depth-- }
+        while ($pads.Count -le $depth) { $pads += $pads[-1] + '  ' }
+        $pads[$depth] + $content
+        $last = $content[$content.Length - 1]
+        if ($last -eq '[' -or $last -eq '{') { $depth++ }
+    }
+    return $lines -join "`n"
+}
+
 function Get-FlintResultPreview {
     param([AllowEmptyString()][string]$Text)
     # A result of up to 16384 characters goes to the model whole: reading it back later costs another
@@ -54,12 +75,13 @@ function Save-FlintResult {
         Assert-FlintResultJsonDepth $decoded
         $safe = Protect-FlintValue $Session $decoded -Untrusted
         $text = ConvertTo-Json -InputObject $safe -Depth 100
-        # kubectl prints indented JSON. When redaction changes nothing, its own text is saved, so the preview,
-        # searches and line numbers match what kubectl printed. Text with duplicate keys is never reused.
+        # kubectl prints indented JSON. When redaction changes nothing, its own text is saved line for line, so values
+        # keep kubectl's spelling and line numbers match what it printed. Text with duplicate keys is never reused.
         if ($Kubernetes) {
             $decodedJson = ConvertTo-Json -InputObject $decoded -Depth 100 -Compress
             if ((ConvertTo-Json -InputObject $safe -Depth 100 -Compress) -ceq $decodedJson -and (Test-FlintJsonKeysKept $Content $decodedJson)) { $text = $Content }
         }
+        $text = Format-FlintJsonIndent $text
         if ($safe -is [array]) { $itemCount = $safe.Count }
         elseif ($safe.value -is [array]) { $itemCount = $safe.value.Count }
         if ($safe -isnot [array] -and $safe.nextLink -is [string] -and $safe.nextLink.Length -le 8192) { $nextLink = $safe.nextLink }

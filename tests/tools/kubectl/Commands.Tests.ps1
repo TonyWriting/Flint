@@ -135,11 +135,12 @@ class Recorder {
     Assert-True ($warned.status -eq 'ok' -and -not $warned.output.Contains('private-env-stdout') -and $warned.output.Contains('fixture deprecation notice') -and -not (Get-Content -LiteralPath $warned.result_path -Raw).Contains('private-env-stdout')) ('Keep structural redaction of JSON on stdout when stderr also has output: ' + $warned.output)
     $search = Invoke-TestTool search_text @{ path = $result.result_path; keyword = 'last-record' }
     Assert-True ($search.status -eq 'ok' -and $search.matches_returned -eq 1) 'Search the saved command response past the preview boundary.'
-    # The model searches what it saw in the preview, so the saved file keeps kubectl's own formatting.
+    # The model searches what it saw in the preview, so the saved file keeps kubectl's own lines, indented by 2 spaces.
     $result = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('indented') }
     $saved = Get-Content -LiteralPath $result.result_path -Raw -Encoding UTF8
     $search = Invoke-TestTool search_text @{ path = $result.result_path; keyword = '"status": {' }
-    Assert-True ($result.preview_truncated -and $saved.StartsWith($result.output) -and $saved.Contains("`n    `"status`": {`n") -and $search.matches_returned -eq 1) ('Save indented kubectl JSON as printed when nothing needs redaction. ' + $saved.Substring(0, 80))
+    Assert-True ($result.preview_truncated -and $saved.StartsWith($result.output) -and $saved.StartsWith("{`n  `"kind`": `"Application`",`n  `"spec`": {`n    `"notes`": `"nnn") -and
+        $saved.EndsWith("`n  `"status`": {`n    `"applicationState`": `"Available`"`n  }`n}") -and $search.matches_returned -eq 1) ('Save kubectl JSON line for line, indented by 2 spaces, when nothing needs redaction. ' + $saved.Substring(0, 80))
     $result = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('duplicate') }
     $saved = Get-Content -LiteralPath $result.result_path -Raw -Encoding UTF8
     Assert-True ($result.status -eq 'ok' -and -not $saved.Contains('private-dup-value') -and -not $result.output.Contains('private-dup-value')) 'Never save or return a value that a duplicate key hides from redaction.'

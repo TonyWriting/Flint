@@ -169,7 +169,21 @@ try {
     Assert-True (($lines -join "`n") -ceq ($expected -join "`n")) ('Break nested JSON until it fits: ' + ($lines -join "`n"))
     # Arguments that only look like JSON stay in the command line.
     $lines = @(Get-FlintApprovalCommandLines 'kubectl' @('get', 'pods', '-o', 'jsonpath={.items[*].metadata.name}', '--template={{.metadata.name}}', '{.status}', '["open"', '--selector', 'app in (web, api)', '[]'))
-    Assert-True (($lines -join "`n") -ceq ("Command: kubectl get pods -o jsonpath={.items[*].metadata.name} --template={{.metadata.name}} {.status} [`"open`" --selector 'app in (web, api)' <JSON below>`nArgument 10:`n  []")) ('Keep text that is not JSON in the command line: ' + ($lines -join "`n"))
+    Assert-True (($lines -join "`n") -ceq ("Command: kubectl get pods -o 'jsonpath={.items[*].metadata.name}' '--template={{.metadata.name}}' '{.status}' '[`"open`"' --selector 'app in (web, api)' <JSON below>`nArgument 10:`n  []")) ('Keep text that is not JSON in the command line: ' + ($lines -join "`n"))
+    # An argument PowerShell would interpret is quoted, so distinct arguments never display alike.
+    $q = [string][char]39
+    foreach ($case in @(
+        @{ text = 'note=$HOME'; shown = $q + 'note=$HOME' + $q },
+        @{ text = ''; shown = $q + $q },
+        @{ text = $q + $q; shown = $q * 6 },
+        @{ text = 'a`b'; shown = $q + 'a`b' + $q },
+        @{ text = 'say"hi"'; shown = $q + 'say"hi"' + $q },
+        @{ text = 'it' + [char]0x2019 + 's'; shown = $q + 'it' + [char]0x2019 + [char]0x2019 + 's' + $q },
+        @{ text = '@team'; shown = $q + '@team' + $q },
+        @{ text = 'a;b|c&d'; shown = $q + 'a;b|c&d' + $q },
+        @{ text = 'x#1'; shown = 'x#1' },
+        @{ text = '--context=cc-test'; shown = '--context=cc-test' }
+    )) { Assert-True ((Format-FlintCommandArgument $case.text) -ceq $case.shown) ('Quote an argument PowerShell would interpret: ' + $case.text + ' shown as ' + (Format-FlintCommandArgument $case.text)) }
 
     $script:Writes = @()
     $markdown = @'

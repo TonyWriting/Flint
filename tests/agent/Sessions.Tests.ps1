@@ -55,6 +55,13 @@ try {
     Assert-True ((Get-FlintInstallCommit $clone) -ceq ('b' * 40)) 'Find a branch that git gc packed.'
     Set-Content -LiteralPath $head -Value ('d' * 40) -Encoding ASCII
     Assert-True ((Get-FlintInstallCommit $clone) -ceq ('d' * 40)) 'Read a detached HEAD.'
+    # Git writes ref names as UTF-8 without a byte order mark; a branch name can hold + and other letters.
+    Set-Content -LiteralPath $head -Encoding Byte -Value ([byte[]](@([int[]][char[]]'ref: refs/heads/feature/a+caf') + @(195, 169)))
+    Set-Content -LiteralPath (Join-Path $clone ('.git\refs\heads\feature\a+caf' + [char]233)) -Value ('e' * 40) -Encoding ASCII
+    Assert-True ((Get-FlintInstallCommit $clone) -ceq ('e' * 40)) 'Follow a branch whose name holds + and a non-ASCII letter.'
+    Set-Content -LiteralPath $head -Value 'ref: refs/heads/feature/a|b' -Encoding ASCII
+    Add-Content -LiteralPath (Join-Path $clone '.git\packed-refs') -Value (('f' * 40) + ' refs/heads/feature/a|b') -Encoding ASCII
+    Assert-True ((Get-FlintInstallCommit $clone) -ceq ('f' * 40)) 'Find a packed branch whose name cannot be a Windows file name.'
     Set-Content -LiteralPath $head -Value 'ref: refs/heads/../../../outside' -Encoding ASCII
     Assert-True ($null -eq (Get-FlintInstallCommit $clone) -and $null -eq (Get-FlintInstallCommit $WorkRoot)) 'Record no commit for a reference outside the clone or outside a clone.'
     for ($i = 0; $i -lt $events.Count; $i++) {
@@ -77,5 +84,12 @@ try {
     $gap.History = @(@{ role = 'user'; content = 'First.' }, @{ role = 'user'; content = 'Second.' }); $gap.HistoryLogged = 1
     Write-FlintCheckpoint $gap
     Assert-Throws { Read-FlintSession $gap.Id $directory $WorkRoot } '*inconsistent*'
+    $originalCommit = ${function:Get-FlintInstallCommit}
+    function Get-FlintInstallCommit { return $null }
+    try {
+        $unversioned = New-TestSession
+        $start = @(Get-TestEvents $unversioned.TrajectoryPath | Where-Object { $_.event -eq 'session_started' })[0]
+        Assert-True ($null -ne $start -and 'flint_commit' -cnotin @($start.data.PSObject.Properties | ForEach-Object { $_.Name })) 'Leave out the commit when Flint does not run from a git clone.'
+    } finally { Set-Item -Path function:Get-FlintInstallCommit -Value $originalCommit }
     Write-Host 'All session tests passed.'
 } finally { Remove-TestFixture }

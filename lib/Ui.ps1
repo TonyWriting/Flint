@@ -49,9 +49,10 @@ function Show-FlintHelp {
 
 function Format-FlintCommandArgument {
     param([AllowEmptyString()][string]$Text)
-    # An argument as the user would type it in PowerShell: one that is empty or has spaces is quoted.
-    if ($Text -eq '' -or $Text -match '\s') { return "'" + $Text.Replace("'", "''") + "'" }
-    return $Text
+    # An argument as the user would type it in PowerShell. One that is empty, or holds a space or a character PowerShell
+    # interprets, such as $ or a quote, is single-quoted with its quotes doubled, so distinct arguments display differently.
+    if ($Text -cmatch '^[^\s''"`$;&|<>(){},\u2018-\u201E]+$' -and $Text -cnotmatch '^[@#]') { return $Text }
+    return "'" + ($Text -replace '([''\u2018-\u201B])', '$1$1') + "'"
 }
 
 function Get-FlintCommandText {

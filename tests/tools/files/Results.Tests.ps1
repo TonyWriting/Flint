@@ -15,6 +15,11 @@ try {
     Assert-True ($decoded.value.Count -eq 2 -and $decoded.value[0].details.Length -eq 300000 -and $decoded.value[1].name -ceq 'last-record-marker') 'Preserve the complete JSON response past the preview boundary.'
     Assert-True (-not $content.Contains('private-result-value') -and $decoded.value[1].password -ceq '[redacted]') 'Redact before any response reaches disk.'
     Assert-True (-not $saved.output.Contains('last-record-marker')) 'Keep the end of a large response out of the initial context.'
+    $nested = Save-FlintResult $Session '{"name":"a\":  b","password":"private-nested-value","spec":{"items":[1,{"tags":[]},"x"]}}'
+    $text = Get-Content -LiteralPath $nested.result_path -Raw -Encoding UTF8
+    $expected = @('{', '  "name": "a\":  b",', '  "password": "[redacted]",', '  "spec": {', '    "items": [', '      1,', '      {', '        "tags": [', '        ]', '      },', '      "x"', '    ]', '  }', '}') -join "`n"
+    Assert-True ($text -ceq $expected) ('Indent redacted JSON by 2 spaces per level, and keep strings as they are: ' + $text)
+    Assert-True ((Format-FlintJsonIndent '{"a":  [1, {"b":  2}]}') -ceq '{"a":  [1, {"b":  2}]}') 'Keep JSON on one line as it is.'
     $medium = Save-FlintResult $Session (ConvertTo-Json -InputObject @{ value = @(@{ name = 'medium'; details = ('y' * 10000) }, @{ name = 'medium-tail-marker' }) } -Depth 8 -Compress)
     Assert-True (-not $medium.preview_truncated -and $medium.output.Contains('medium-tail-marker') -and $medium.output.Length -eq $medium.content_chars) 'Return a medium response whole, without a follow-up read.'
     Assert-True ((Get-Content -LiteralPath $medium.result_path -Raw -Encoding UTF8).Contains('medium-tail-marker')) 'Still save a whole response so it can be read again after the context is trimmed.'
