@@ -9,7 +9,7 @@ function Set-OperationFixtureIdentity {
 function Read-FlintAzureApproval { return 'y' }
 function Invoke-WebRequest {
     [CmdletBinding()]param($Method, $Uri, $Headers, $TimeoutSec, $MaximumRedirection, [switch]$UseBasicParsing, $Body, $ContentType)
-    $script:Requests += @{ method = $Method; uri = $Uri }
+    $script:Requests += @{ method = $Method; uri = $Uri; progress = $ProgressPreference }
     if ($script:Replies.Count -eq 0) { throw 'Unexpected HTTP call in the offline operation fixture.' }
     $reply = $script:Replies[0]; $script:Replies = @($script:Replies | Select-Object -Skip 1)
     if ($reply.StatusCode -ge 400) {
@@ -160,5 +160,6 @@ try {
     $before = $Requests.Count
     try { $failedSave = Invoke-OperationFixture POST $resourcePath '{}' } finally { $Session.Root = $originalRoot }
     Assert-True ($failedSave.status -eq 'error' -and $failedSave.http_status -eq 202 -and $failedSave.poll_path -eq $operationPath -and $failedSave.request_id -eq 'accepted-save-failure' -and $failedSave.failure.error_id -and $Requests.Count -eq $before + 1) 'Keep the operation reference and failure reason if saving the accepted response fails, without replaying the write.'
+    Assert-True ($script:Requests.Count -gt 0 -and @($script:Requests | Where-Object { $_.progress -cne 'SilentlyContinue' }).Count -eq 0) 'Hide the download progress bar on Azure requests, which slows Windows PowerShell 5.1 by about 1.3 ms per KB.'
     Write-Host 'All Azure operation tests passed.'
 } finally { Remove-TestFixture }

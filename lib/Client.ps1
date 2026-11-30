@@ -97,6 +97,8 @@ function Invoke-FlintHttpRequest {
     param([hashtable]$Session, $Payload, [string]$ResponsePath, [int]$TimeoutSec = 0)
     if ($TimeoutSec -le 0) { $TimeoutSec = $Session.RequestTimeoutSec }
     $headers = @{ Authorization = 'Bearer ' + $Session.ApiKey; Accept = 'application/json' }
+    # Windows PowerShell 5.1 redraws a progress bar for every chunk it downloads, about 1.3 ms per KB, even in a hidden worker.
+    $ProgressPreference = 'SilentlyContinue'
     $serializeStarted = [datetime]::UtcNow
     $json = ConvertTo-Json -InputObject $Payload -Depth 64 -Compress
     $sendStarted = [datetime]::UtcNow
