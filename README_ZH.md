@@ -1,8 +1,17 @@
-# Flint
+<p align="center">
+  <img src="docs/assets/flint-logo.png" alt="Flint" width="560" />
+</p>
+<h3 align="center">面向受限 Windows 设备的轻量、安全、可插拔 AI Agent。</h3>
 
-[English](README.md) | 中文
+<p align="center">
+  <a href="#快速开始"><strong>快速开始</strong></a> &nbsp;·&nbsp;
+  <a href="docs/zh/Setup.md"><strong>配置</strong></a> &nbsp;·&nbsp;
+  <a href="docs/zh/Plugins.md"><strong>插件</strong></a> &nbsp;·&nbsp;
+  <a href="docs/zh/ToolPermissions.md"><strong>工具与权限</strong></a> &nbsp;·&nbsp;
+  <a href="README.md"><strong>English</strong></a>
+</p>
 
-Flint 是一个 AI Agent，在受限的 Windows 设备上查询 Azure 和 Kubernetes 配置、查看本地文件，并执行你批准的修改。
+Flint 在受限的 Windows 设备上查询 Azure 和 Kubernetes 配置、查看本地文件，并执行你批准的修改。
 
 ## 设计原则
 

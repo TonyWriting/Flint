@@ -1,8 +1,17 @@
-# Flint
+<p align="center">
+  <img src="docs/assets/flint-logo.png" alt="Flint" width="560" />
+</p>
+<h3 align="center">Lightweight, secure and pluggable AI agent for locked-down Windows devices.</h3>
 
-English | [中文](README_ZH.md)
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> &nbsp;·&nbsp;
+  <a href="docs/en/Setup.md"><strong>Setup</strong></a> &nbsp;·&nbsp;
+  <a href="docs/en/Plugins.md"><strong>Plugins</strong></a> &nbsp;·&nbsp;
+  <a href="docs/en/ToolPermissions.md"><strong>Tools and permissions</strong></a> &nbsp;·&nbsp;
+  <a href="README_ZH.md"><strong>简体中文</strong></a>
+</p>
 
-Flint is an AI agent for locked-down Windows devices. It queries Azure and Kubernetes configuration, reads local files, and makes the changes you approve.
+Flint queries Azure and Kubernetes configuration, reads local files, and makes the changes you approve.
 
 ## Design principles
 
