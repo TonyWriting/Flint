@@ -143,6 +143,14 @@ class Recorder {
     # Values that hold no redaction marker skip the full redaction, so Flint's own credentials must still be caught there.
     $plain = ConvertTo-Json -InputObject (Protect-FlintValue $null @{ list = @('kept', 'Zq9-plain-credential'); note = 'id Zq9-plain-credential'; count = 3 } -Secrets @('Zq9-plain-credential')) -Depth 8 -Compress
     Assert-True (-not $plain.Contains('Zq9-plain-credential') -and $plain.Contains('"kept"') -and $plain.Contains('"count":3')) ('Redact a credential that holds no marker inside arrays and objects: ' + $plain)
+    # Kubernetes keeps an environment variable's name and value in sibling fields.
+    $pod = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"env":[{"name":"DB_PASSWORD","value":"private-env-value"},{"name":"LOG_LEVEL","value":"debug"},{"name":"API_TOKEN","valueFrom":{"secretKeyRef":{"name":"app","key":"token"}}}]}') -Untrusted) -Depth 8 -Compress
+    Assert-True (-not $pod.Contains('private-env-value') -and $pod.Contains('"debug"') -and $pod.Contains('"secretKeyRef":{"name":"app","key":"token"}')) ('Redact the value of an environment variable named like a credential: ' + $pod)
+    # A Secret keeps its keys, so the model can see what it holds, but never its values.
+    $secret = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"kind":"List","items":[{"kind":"Secret","metadata":{"name":"tls"},"data":{"tls.key":"cHJpdmF0ZS1kYXRh"},"stringData":{"note":"private-string-data"}}]}') -Untrusted) -Depth 8 -Compress
+    Assert-True (-not $secret.Contains('cHJpdmF0ZS1kYXRh') -and -not $secret.Contains('private-string-data') -and $secret.Contains('"tls.key":"[redacted]"') -and $secret.Contains('"name":"tls"')) ('Redact every value of a Secret and keep its keys: ' + $secret)
+    $camel = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"dbPassword":"private-camel-value","appSecret":"private-app-secret","$skipToken":"page-2","nextToken":"page-3"}') -Untrusted) -Compress
+    Assert-True (-not $camel.Contains('private-camel-value') -and -not $camel.Contains('private-app-secret') -and $camel.Contains('page-2') -and $camel.Contains('page-3')) ('Redact camelCase password and secret fields, and keep paging tokens: ' + $camel)
     Assert-True ((Protect-FlintValue $null '--overrides={"spec":{"replicas":2}}') -ceq '--overrides={"spec":{"replicas":2}}') 'Keep an option value without credentials as written.'
     Assert-True (-not ([string](Protect-FlintValue $null '--password=[private-bracket-value]')).Contains('private-bracket-value')) 'Keep text redaction for an option value that is not JSON.'
     $split = '{"note":"' + $Session.ApiKey.Substring(0, 4) + '\u001b[0m' + $Session.ApiKey.Substring(4) + '"}'
