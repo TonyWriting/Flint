@@ -13,6 +13,7 @@ function Invoke-RestMethod {
     Assert-True ($Headers.Authorization -eq 'Bearer test-api-key') 'Use the key only for authentication.'
     Assert-True ($ContentType -eq 'application/json; charset=utf-8' -and $MaximumRedirection -eq 0 -and $TimeoutSec -gt 0 -and $TimeoutSec -le 300) 'Bound HTTP requests, disable redirects and use UTF-8.'
     Assert-True (-not $Body.Contains('test-api-key')) 'Do not send the API key in model context.'
+    Assert-True ($ProgressPreference -ceq 'SilentlyContinue') 'Hide the download progress bar, which slows Windows PowerShell 5.1 by about 1.3 ms per KB.'
     $script:Requests += @{ payload = ConvertFrom-Json $Body; path = $OutFile }
     if ($script:Responses.Count -eq 0) { throw 'Unexpected model request.' }
     $result = $script:Responses[0]

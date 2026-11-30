@@ -155,6 +155,8 @@ function Invoke-FlintAzureHttpResponse {
         TimeoutSec = $timeout; MaximumRedirection = 0; ErrorAction = 'Stop'
     }
     if ($Body) { $parameters.Body = $Body; $parameters.ContentType = 'application/json; charset=utf-8' }
+    # Windows PowerShell 5.1 redraws a progress bar for every chunk it downloads, about 1.3 ms per KB, even in a hidden worker.
+    $ProgressPreference = 'SilentlyContinue'
     $statusCode = $null; $content = ''; $headers = $null; $failure = $null
     $requestStarted = [datetime]::UtcNow
     try {
