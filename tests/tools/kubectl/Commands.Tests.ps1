@@ -84,6 +84,12 @@ class Recorder {
             Console.Write("{\n    \"kind\": \"Note\",\n    \"password\": \"private-dup-value\",\n    \"password\": \"[redacted]\"\n}\n");
             return 0;
         }
+        if (args.Length > 0 && args[0] == "envwarn") {
+            // JSON whose credential only structural redaction finds, with a warning on stderr.
+            Console.Write("{\"env\":[{\"name\":\"DB_PASSWORD\",\"value\":\"private-env-stdout\"}]}");
+            Console.Error.Write("Warning: fixture deprecation notice.");
+            return 0;
+        }
         if (args.Length > 1 && args[0] == "get" && args[1] == "deployments") {
             Console.Write("{\"kind\":\"DeploymentList\",\"metadata\":{\"continue\":\"next-page\"},\"items\":[{\"name\":\"first\",\"padding\":\"" + new string('x', 600000) + "\"},{\"name\":\"last-record\",\"password\":\"private-value\"}]}");
             Console.Error.Write("Fixture warning on stderr.");
@@ -125,6 +131,8 @@ class Recorder {
     Assert-True ($result.item_count -eq 2 -and $result.next_continue -ceq 'next-page') 'Expose Kubernetes list counts and continuation separately from previews.'
     Assert-True (-not $saved.Contains('private-value') -and $data.items[1].password -ceq '[redacted]') 'Apply the existing redaction before persisting command results.'
     Assert-True ((Get-Content -LiteralPath $result.stderr_result_path -Raw).Contains('Fixture warning')) 'Preserve diagnostic stderr separately.'
+    $warned = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('envwarn') }
+    Assert-True ($warned.status -eq 'ok' -and -not $warned.output.Contains('private-env-stdout') -and $warned.output.Contains('fixture deprecation notice') -and -not (Get-Content -LiteralPath $warned.result_path -Raw).Contains('private-env-stdout')) ('Keep structural redaction of JSON on stdout when stderr also has output: ' + $warned.output)
     $search = Invoke-TestTool search_text @{ path = $result.result_path; keyword = 'last-record' }
     Assert-True ($search.status -eq 'ok' -and $search.matches_returned -eq 1) 'Search the saved command response past the preview boundary.'
     # The model searches what it saw in the preview, so the saved file keeps kubectl's own formatting.

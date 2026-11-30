@@ -183,10 +183,11 @@ function Invoke-FlintCommand {
                 $result.stderr_result_path = $errors.result_path
                 $result.stderr = $errors.output
                 $result.stderr_preview_truncated = $errors.preview_truncated
-                # Both streams go to the model together; each stream also has its own saved file.
-                $safeOutput = Protect-FlintValue $resultSession $output
-                $result.output = Get-FlintResultPreview $safeOutput
-                if ($result.output.Length -lt $safeOutput.Length) { $result.preview_truncated = $true }
+                # Both streams go to the model together, each redacted on its own: JSON on stdout keeps its structural
+                # redaction, which the joined text would lose. Each stream also has its own saved file.
+                $joined = $saved.output + [Environment]::NewLine + $errors.output
+                $result.output = Get-FlintResultPreview $joined
+                if ($result.output.Length -lt $joined.Length) { $result.preview_truncated = $true }
             }
         } catch {
             $result.status = 'error'; $result.retryable = $false
