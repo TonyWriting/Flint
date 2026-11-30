@@ -159,7 +159,13 @@ try {
     $patch = @('patch', 'widgets', 'a', '--context', 'cluster', '--namespace', 'ns', '--patch={"pass\u0077ord":"private-prompt-value"}')
     $messages = @(& { Invoke-CommandFixture $patch } 6>&1)
     $screen = ($messages | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
-    Assert-True ($messages[-1].status -eq 'denied' -and $screen.Contains('--patch=') -and -not $screen.Contains('private-prompt-value')) ('Redact JSON option values in the approval prompt: ' + $screen)
+    Assert-True ($messages[-1].status -eq 'denied' -and $screen.Contains('--patch=<JSON below>') -and -not $screen.Contains('private-prompt-value')) ('Redact JSON option values in the approval prompt: ' + $screen)
+    $script:Replies = @('n')
+    $patch = @('patch', 'widgets', 'a', '--context', 'cluster', '--namespace', 'ns', '--type=json', '--patch', '[{"op":"test","path":"/metadata/resourceVersion","value":"7"},{"op":"replace","path":"/spec/replicas","value":3}]')
+    $messages = @(& { Invoke-CommandFixture $patch } 6>&1)
+    $screen = ($messages | ForEach-Object { [string]$_ }) -join "`n"
+    Assert-True ($screen.Contains("Command: kubectl patch widgets a --context cluster --namespace ns --type=json --patch <JSON below>`n--patch:`n  [`n    {`"op`":`"test`",`"path`":`"/metadata/resourceVersion`",`"value`":`"7`"},`n    {`"op`":`"replace`",`"path`":`"/spec/replicas`",`"value`":3}`n  ]") -and
+        -not $screen.Contains('\"')) ('Show the command on one line and its JSON below it without escaped quotes: ' + $screen)
     $script:Reads = 0
     Assert-True ((Invoke-CommandFixture @('needs-z')).status -eq 'approval_required' -and $script:Reads -eq 1) 'Stop asking and take no action when the prompt cannot read.'
     $Session.Ui.Live = $false

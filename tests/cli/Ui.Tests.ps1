@@ -115,6 +115,62 @@ try {
     Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('patch', 'widgets', 'a', '--patch={"pass\u0077ord":"hunter2"}') } @{ status = 'ok'; exit_code = 0; output = 'patched' }
     Assert-True (-not (Get-UiText).Contains('hunter2')) ('Redact credential fields in JSON written as an option value: ' + (Get-UiText))
 
+    # Paths inside the working directory are shown relative to it; the arguments keep the path as given.
+    $script:Writes = @()
+    $resultPath = Join-Path $Session.Root '.flint\results\0123\4567.json'
+    Show-FlintToolResult $Session 'read_file' @{ path = $resultPath.ToUpperInvariant(); json_path = 'status' } @{ status = 'ok'; exit_code = 0; output = '{}' }
+    Show-FlintToolResult $Session 'run_command' @{ executor = 'kubectl'; arguments = @('get', 'pods') } @{ status = 'ok'; exit_code = 0; output = '{}'; result_path = $resultPath }
+    Show-FlintToolResult $Session 'list_files' @{ path = $Session.Root } @{ status = 'ok'; exit_code = 0; output = '{}' }
+    Show-FlintToolResult $Session 'read_file' @{ path = 'C:\Elsewhere\note.txt' } @{ status = 'ok'; exit_code = 0; output = 'x' }
+    $shown = Get-UiText
+    Assert-True ($shown.Contains('Read .FLINT\RESULTS\0123\4567.JSON at status') -and $shown.Contains('Saved response: .flint\results\0123\4567.json') -and
+        $shown.Contains('Listed files in .') -and $shown.Contains('Read C:\Elsewhere\note.txt') -and -not $shown.Contains($Session.Root)) ('Show paths inside the working directory relative to it: ' + $shown)
+    Assert-True ((Get-FlintDisplayPath 'C:\Work\Flint' 'c:/work/flint/.flint/a.json') -ceq '.flint\a.json' -and (Get-FlintDisplayPath 'C:\Work\Flint' 'C:\Work\Flint2\a.json') -ceq 'C:\Work\Flint2\a.json' -and
+        (Get-FlintDisplayPath 'C:\Work\Flint' 'note.txt') -ceq 'note.txt') 'Match the working directory by whole names, and keep relative paths as given.'
+
+    # The approval prompt lists JSON arguments below the command, as written: quotes and escapes stay as kubectl receives them.
+    $patch = '[{"op":"test","path":"/metadata/resourceVersion","value":"42"},{"op":"add","path":"/spec/template/metadata/annotations/note","value":"a \u0026 \"b\""}]'
+    $lines = @(Get-FlintApprovalCommandLines 'kubectl' @('patch', 'widgets', 'a', '--context', 'cluster', '--type=json', '--patch', $patch))
+    $expected = @(
+        'Command: kubectl patch widgets a --context cluster --type=json --patch <JSON below>',
+        '--patch:',
+        '  [',
+        '    {"op":"test","path":"/metadata/resourceVersion","value":"42"},',
+        '    {"op":"add","path":"/spec/template/metadata/annotations/note","value":"a \u0026 \"b\""}',
+        '  ]'
+    )
+    Assert-True (($lines -join "`n") -ceq ($expected -join "`n")) ('List each element of a JSON argument on its own line: ' + ($lines -join "`n"))
+    # A container breaks into one member per line only while it holds containers and does not fit in 100 characters.
+    $merge = '{"spec":{"template":{"metadata":{"annotations":{"example.com/restart":"2026-11-30"}}}}, "replicas": 2}'
+    $lines = @(Get-FlintApprovalCommandLines 'kubectl' @('patch', 'widgets', 'a', ('--patch=' + $merge)))
+    $expected = @(
+        'Command: kubectl patch widgets a --patch=<JSON below>',
+        '--patch:',
+        '  {',
+        '    "spec":{"template":{"metadata":{"annotations":{"example.com/restart":"2026-11-30"}}}},',
+        '    "replicas": 2',
+        '  }'
+    )
+    Assert-True (($lines -join "`n") -ceq ($expected -join "`n")) ('Lay out JSON written as an option value: ' + ($lines -join "`n"))
+    $lines = @(Get-FlintApprovalCommandLines 'kubectl' @('patch', 'widgets', 'a', '-p', ('{"spec":{"template":{"spec":{"containers":[{"name":"web","image":"contoso.azurecr.io/web:1.2.3","args":["--verbose"]}]}}}}')))
+    $expected = @(
+        'Command: kubectl patch widgets a -p <JSON below>',
+        '-p:',
+        '  {',
+        '    "spec":{',
+        '      "template":{',
+        '        "spec":{',
+        '          "containers":[{"name":"web","image":"contoso.azurecr.io/web:1.2.3","args":["--verbose"]}]',
+        '        }',
+        '      }',
+        '    }',
+        '  }'
+    )
+    Assert-True (($lines -join "`n") -ceq ($expected -join "`n")) ('Break nested JSON until it fits: ' + ($lines -join "`n"))
+    # Arguments that only look like JSON stay in the command line.
+    $lines = @(Get-FlintApprovalCommandLines 'kubectl' @('get', 'pods', '-o', 'jsonpath={.items[*].metadata.name}', '--template={{.metadata.name}}', '{.status}', '["open"', '--selector', 'app in (web, api)', '[]'))
+    Assert-True (($lines -join "`n") -ceq ("Command: kubectl get pods -o jsonpath={.items[*].metadata.name} --template={{.metadata.name}} {.status} [`"open`" --selector 'app in (web, api)' <JSON below>`nArgument 10:`n  []")) ('Keep text that is not JSON in the command line: ' + ($lines -join "`n"))
+
     $script:Writes = @()
     $markdown = @'
 ## Summary

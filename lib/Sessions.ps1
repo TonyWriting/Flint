@@ -1,3 +1,28 @@
+function Get-FlintInstallCommit {
+    param([string]$InstallRoot)
+    # The commit of a git clone, read from the files git keeps instead of starting git. Null for any other installation.
+    $git = Join-Path $InstallRoot '.git'
+    $commit = '^[0-9a-f]{40}(?:[0-9a-f]{24})?$'
+    try {
+        $head = [string](Get-Content -LiteralPath (Join-Path $git 'HEAD') -TotalCount 1 -ErrorAction Stop)
+        if ($head -cmatch $commit) { return $head }
+        if ($head -cnotmatch '^ref: (refs/[A-Za-z0-9._/-]+)$' -or $head.Contains('..')) { return $null }
+        $ref = $Matches[1]
+        $refFile = Join-Path $git $ref.Replace('/', '\')
+        if (Test-Path -LiteralPath $refFile -PathType Leaf) {
+            $value = [string](Get-Content -LiteralPath $refFile -TotalCount 1 -ErrorAction Stop)
+            if ($value -cmatch $commit) { return $value }
+            return $null
+        }
+        # git gc moves refs into packed-refs, one "<commit> <ref>" line each.
+        foreach ($line in @(Get-Content -LiteralPath (Join-Path $git 'packed-refs') -ErrorAction Stop)) {
+            $parts = ([string]$line).Split(' ')
+            if ($parts.Count -eq 2 -and $parts[1] -ceq $ref -and $parts[0] -cmatch $commit) { return $parts[0] }
+        }
+    } catch { }
+    return $null
+}
+
 function New-AgentSession {
     param(
         [string]$ConfigFile,
@@ -80,7 +105,7 @@ function New-AgentSession {
     }
     # Instructions and tools are logged once per process; model requests reference them.
     Write-FlintEvent $session $startEvent @{
-        root = $session.Root; model = $session.Model; language_mode = [string]$ExecutionContext.SessionState.LanguageMode
+        root = $session.Root; flint_commit = Get-FlintInstallCommit $installRoot; model = $session.Model; language_mode = [string]$ExecutionContext.SessionState.LanguageMode
         powershell_version = [string]$PSVersionTable.PSVersion; request_timeout_sec = $RequestTimeoutSec
         tool_timeout_sec = $ToolTimeoutSec; max_tool_calls = $MaxToolCalls; max_parallel_tools = $MaxParallelTools
         context_window = $session.ContextWindow; max_output_tokens = $MaxOutputTokens; reasoning_effort = $session.Effort

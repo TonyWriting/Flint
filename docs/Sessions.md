@@ -6,7 +6,7 @@
 
 Flint 工作时，进度行显示 `Working (12s · s to stop · Ctrl+C to exit)`。按 `s` 只中止**当前这一轮**，会话保留并回到输入提示：
 
-- 读取类工具和模型请求立即中止，并结束对应的子进程。不超过 256 KiB 的文件在主进程中读取，很快就能读完，读完再中止。
+- 读取类工具和模型请求立即中止，并结束对应的子进程。不超过 256 KiB 的文件和带 `json_path` 的读取在主进程中完成，很快就能读完，读完再中止。
 - 正在执行的写操作（文件写入、修改类的 kubectl 命令和 Azure 请求）先执行完，期间进度行显示 `Stopping after the current step`。这样每个修改的结果都是明确的。
 - 同一批中尚未开始的工具调用不再执行，结果记为 `skipped`。
 
@@ -32,7 +32,7 @@ Flint 按 token 记账：模型服务每次返回这次请求实际用了多少 
 
 ## 轨迹
 
-Flint 把会话记录为**轨迹**，默认保存在工作目录的 `.flint/trajectories/`，每个会话一个文件，每行一个事件，只追加不修改。轨迹记录对话、工具调用、审批、重试和 token 用量；凭据在写入前脱敏，API key 不会写入。`-TrajectoryDirectory` 可以更改轨迹位置，Azure 和 kubectl 的结果文件仍保存在工作目录的 `.flint/results/`。轨迹无法写入时，Flint 停止后续动作。`-Resume <session-id>` 从轨迹恢复对话和用量，需要在原来的工作目录中运行；恢复的会话使用当前安装的插件，并且不带之前的审批。工作目录是 Git 仓库时，把 `.flint/` 加入它的 `.gitignore`。
+Flint 把会话记录为**轨迹**，默认保存在工作目录的 `.flint/trajectories/`，每个会话一个文件，每行一个事件，只追加不修改。轨迹记录对话、工具调用、审批、重试和 token 用量，开头的 `session_started` 事件还记录 Flint 安装目录所在的 Git commit（`flint_commit`），分析轨迹时可以对应到代码版本；凭据在写入前脱敏，API key 不会写入。`-TrajectoryDirectory` 可以更改轨迹位置，Azure 和 kubectl 的结果文件仍保存在工作目录的 `.flint/results/`。轨迹无法写入时，Flint 停止后续动作。`-Resume <session-id>` 从轨迹恢复对话和用量，需要在原来的工作目录中运行；恢复的会话使用当前安装的插件，并且不带之前的审批。工作目录是 Git 仓库时，把 `.flint/` 加入它的 `.gitignore`。
 
 每个事件都带时间戳。`model_response` 和 `tool_finished` 事件另有一个与 `data` 并列的 `timing` 字段，记录耗时分解，用来判断慢在哪一步：
 
@@ -49,7 +49,7 @@ Flint 把会话记录为**轨迹**，默认保存在工作目录的 `.flint/traj
 | | `worker.load_ms`、`worker.run_ms` | 子进程加载 Flint 脚本、执行工具，包括保存结果 |
 | | `worker.call_ms` | 其中 kubectl 进程或 Azure HTTP 请求本身 |
 | | `read_ms` | 读取子进程返回的结果 |
-| | `in_process_ms` | 在主进程中读取不超过 256 KiB 的文件所用的时间；这类读取不启动子进程，所以没有上面几项 |
+| | `in_process_ms` | 在主进程中读取不超过 256 KiB 的文件，或者带 `json_path` 读取所用的时间；这类读取不启动子进程，所以没有上面几项 |
 
 启动进程、退出和等待检测的开销，对工具调用是 `process_ms - worker.load_ms - worker.run_ms`，`worker.call_ms` 已包含在 `worker.run_ms` 中；对模型调用是 `process_ms - worker.load_ms - worker.request_ms - worker.serialize_ms - worker.http_ms`。没有交互终端时，模型请求在主进程中完成，`serialize_ms` 和 `http_ms` 直接位于 `timing` 下。
 

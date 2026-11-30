@@ -21,12 +21,16 @@ try {
     Assert-True ((Invoke-TestTool edit_file @{ path = 'wipe.txt'; old_str = 'remove me'; new_str = '' }).status -eq 'ok') 'Verify an edit that makes the file empty.'
     $replaced = Invoke-TestTool write_file @{ path = 'note.txt'; content = "replacement`n$unicode" }
     Assert-True ($replaced.status -eq 'ok' -and $replaced.output -ceq ('Replaced an existing file of ' + ("beta`r`n$unicode`r`nalpha").Length + ' characters, read back and verified: note.txt')) ('Overwrite a complete file and report the replaced size. ' + $replaced.output)
-    # A file of at most 256 KiB is read in the main process. Larger files, listings and searches can take
-    # unbounded work, so they keep a worker's time budget and immediate stop.
+    # A file of at most 256 KiB, and a json_path read of any size, is read in the main process. Larger files,
+    # listings and searches can take unbounded work, so they keep a worker's time budget and immediate stop.
     Set-Content -LiteralPath (Join-Path $WorkRoot 'large.txt') -Value ('x' * 262145) -Encoding ASCII -NoNewline
+    Set-Content -LiteralPath (Join-Path $WorkRoot 'large.json') -Value ('{"status":{"phase":"Running"},"padding":"' + ('x' * 262145) + '"}') -Encoding ASCII -NoNewline
     $originalWorker = $Session.WorkerPath
     $Session.WorkerPath = Join-Path $TestRoot 'missing-worker.ps1'
     try {
+        $selected = Invoke-TestTool read_file @{ path = 'large.json'; json_path = 'status.phase' }
+        $timing = @(Get-TestEvents | Where-Object { $_.event -eq 'tool_finished' -and $_.data.name -eq 'read_file' })[-1].timing
+        Assert-True ($selected.status -eq 'ok' -and $selected.output -ceq 'Running' -and $null -ne $timing.in_process_ms) ('Read part of a large JSON file without a worker process: ' + $selected.output)
         Assert-True ((Invoke-TestTool read_file @{ path = 'note.txt' }).status -eq 'ok') 'Read a small file without a worker process.'
         foreach ($call in @(
             @{ name = 'read_file'; arguments = @{ path = 'large.txt' } },

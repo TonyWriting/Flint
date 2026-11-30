@@ -24,6 +24,9 @@ function Test-FlintInProcessTool {
     # of a larger file scans every line before it, and listings and searches cover a whole directory or file.
     # Those stay in workers, which have a time budget and stop at once.
     if ($Name -cne 'read_file') { return $false }
+    # A json_path read is short work too: a single cmdlet parses a file of at most 8 MiB, in about 20 ms for a 700 KB
+    # kubectl result, where starting a worker took 2 to 6 seconds. Even near 8 MiB it takes about 2 seconds.
+    if ($ToolArguments.json_path) { return $true }
     try { $path = Resolve-FlintFileTarget $Session.Root $Name $ToolArguments $Session.ProtectedPaths -SessionId $Session.Id }
     catch { return $true }
     $entry = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -32,7 +35,7 @@ function Test-FlintInProcessTool {
 
 function Invoke-FlintInProcessTool {
     param([hashtable]$Session, [string]$Name, $ToolArguments)
-    # The stop key is checked between calls; a read of at most 256 KiB finishes first.
+    # The stop key is checked between calls; a small read or a json_path read finishes first.
     $started = [datetime]::UtcNow
     try { $result = Invoke-FlintFileTool $Session.Root $Name $ToolArguments $Session.ProtectedPaths -SessionId $Session.Id }
     catch { $result = @{ status = 'error'; exit_code = $null; output = $_.Exception.Message; retryable = $false; duration_ms = 0; failure = Get-FlintFailureDetails $Session $_ } }

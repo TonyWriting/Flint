@@ -47,31 +47,132 @@ function Show-FlintHelp {
     Write-Host '  Ctrl+C         Stop and exit; save the conversation' -ForegroundColor DarkGray
 }
 
+function Format-FlintCommandArgument {
+    param([AllowEmptyString()][string]$Text)
+    # An argument as the user would type it in PowerShell: one that is empty or has spaces is quoted.
+    if ($Text -eq '' -or $Text -match '\s') { return "'" + $Text.Replace("'", "''") + "'" }
+    return $Text
+}
+
 function Get-FlintCommandText {
     param($ToolArguments)
-    # The command as the user would type it: arguments with spaces are quoted, and a long one, such as a patch, is cut short.
-    $words = @([string]$ToolArguments.executor) + @(foreach ($argument in @($ToolArguments.arguments)) {
-        $text = [string]$argument
-        if ($text -eq '' -or $text -match '\s') { "'" + $text.Replace("'", "''") + "'" } else { $text }
-    })
+    # The command as the user would type it, cut short when long, such as a patch.
+    $words = @([string]$ToolArguments.executor) + @(foreach ($argument in @($ToolArguments.arguments)) { Format-FlintCommandArgument ([string]$argument) })
     $command = $words -join ' '
     if ($command.Length -gt 200) { $command = $command.Substring(0, 197) + '...' }
     return $command
 }
 
+function Read-FlintJsonNode {
+    param([hashtable]$State, [int]$Depth)
+    # One value of the token list, as its span in the text; a container also holds its members' spans.
+    if ($Depth -gt 64) { throw 'JSON is nested too deeply to lay out.' }
+    $token = $State.tokens[$State.next]
+    if ($null -eq $token) { throw 'Incomplete JSON.' }
+    $State.next++
+    $node = @{ start = $token.Index; end = $token.Index + $token.Length; members = $null }
+    if ($token.Value -cin @('[', '{')) {
+        $close = ']'
+        if ($token.Value -ceq '{') { $close = '}' }
+        $node.members = @()
+        if ($State.tokens[$State.next].Value -ceq $close) { $token = $State.tokens[$State.next]; $State.next++ }
+        else {
+            while ($true) {
+                $memberStart = $State.tokens[$State.next].Index
+                if ($close -ceq '}') {
+                    if ($State.tokens[$State.next].Value -cnotmatch '^".*"$' -or $State.tokens[$State.next + 1].Value -cne ':') { throw 'Expected a property name.' }
+                    $State.next += 2
+                }
+                $value = Read-FlintJsonNode $State ($Depth + 1)
+                $node.members += @{ start = $memberStart; value = $value }
+                $token = $State.tokens[$State.next]; $State.next++
+                if ($token.Value -ceq ',') { continue }
+                if ($token.Value -ceq $close) { break }
+                throw 'Expected a comma or the end of the container.'
+            }
+        }
+        $node.end = $token.Index + 1
+    } elseif ($token.Value -cnotmatch '^(?:".*"|true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)$') { throw 'Unexpected JSON token.' }
+    return $node
+}
+
+function Format-FlintJsonNode {
+    param([hashtable]$State, [hashtable]$Node, [string]$Indent, [string]$Prefix, [string]$Suffix, [switch]$Outer)
+    $line = $Indent + $Prefix + $State.text.Substring($Node.start, $Node.end - $Node.start) + $Suffix
+    # A container stays on one line when it fits, or when it holds only plain values; the outermost one always lists its members.
+    if ($null -eq $Node.members -or $Node.members.Count -eq 0) { return $line }
+    $nested = @($Node.members | Where-Object { $null -ne $_.value.members }).Count -gt 0
+    if (-not $Outer -and ($line.Length -le 100 -or -not $nested)) { return $line }
+    $Indent + $Prefix + $State.text[$Node.start]
+    $last = $Node.members.Count - 1
+    for ($i = 0; $i -le $last; $i++) {
+        $member = $Node.members[$i]
+        $comma = ''
+        if ($i -lt $last) { $comma = ',' }
+        # The name and colon of an object member, as written.
+        Format-FlintJsonNode $State $member.value ($Indent + '  ') $State.text.Substring($member.start, $member.value.start - $member.start) $comma
+    }
+    $Indent + $State.text[$Node.end - 1] + $Suffix
+}
+
+function Get-FlintJsonLines {
+    param([string]$Text)
+    # JSON laid out as written: line breaks go only between members, so each line holds the exact text the command
+    # receives, quotes and escapes included. Returns nothing when the text is not JSON.
+    if ($Text -notmatch '^\s*[[{]') { return }
+    $state = @{ text = $Text; next = 0; tokens = @([regex]::Matches($Text, '"(?:[^"\\]|\\.)*"|[\[\]{},:]|[^\s\[\]{},:"]+|\S')) }
+    try {
+        $node = Read-FlintJsonNode $state 0
+        if ($state.next -lt $state.tokens.Count) { return }
+    } catch { return }
+    Format-FlintJsonNode $state $node '  ' '' '' -Outer
+}
+
+function Get-FlintApprovalCommandLines {
+    param([string]$Executor, [string[]]$Arguments)
+    # Quoting JSON inside the command line escapes every quote in it, so JSON arguments, such as a patch, are listed
+    # below the command under their option name, and the command line marks their place.
+    $words = @($Executor); $blocks = @()
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        $argument = $Arguments[$i]; $option = $null; $json = $argument
+        if ($argument -cmatch '^(--?[A-Za-z][A-Za-z0-9-]*)=(.*)$') { $option = $Matches[1]; $json = $Matches[2] }
+        $lines = @(Get-FlintJsonLines $json)
+        if ($lines.Count -eq 0) { $words += Format-FlintCommandArgument $argument; continue }
+        $label = $option
+        if (-not $label -and $i -gt 0 -and $Arguments[$i - 1] -cmatch '^--?[A-Za-z][A-Za-z0-9-]*$') { $label = $Arguments[$i - 1] }
+        if (-not $label) { $label = 'Argument ' + ($i + 1) }
+        if ($option) { $words += $option + '=<JSON below>' } else { $words += '<JSON below>' }
+        $blocks += @($label + ':') + $lines
+    }
+    @('Command: ' + ($words -join ' ')) + $blocks
+}
+
+function Get-FlintDisplayPath {
+    param([string]$Root, [string]$Path)
+    # A path inside the working directory is shown relative to it, as the user would type it there. The model
+    # and the trajectory keep the path as given.
+    $full = $Path.Replace('/', '\')
+    $directory = $Root.TrimEnd('\')
+    if (-not $directory -or $full -notmatch '^[A-Za-z]:\\') { return $Path }
+    if ($full.TrimEnd('\') -ieq $directory) { return '.' }
+    if ($full.StartsWith($directory + '\', [StringComparison]::OrdinalIgnoreCase)) { return $full.Substring($directory.Length + 1) }
+    return $Path
+}
+
 function Get-FlintToolLabel {
-    param([string]$Name, $ToolArguments, [switch]$Completed)
+    param([string]$Name, $ToolArguments, [switch]$Completed, [string]$Root)
+    $path = Get-FlintDisplayPath $Root ([string]$ToolArguments.path)
     switch ($Name) {
         'read_file' {
             if (-not $Completed) { return 'Reading file' }
-            if ($ToolArguments.json_path) { return 'Read ' + $ToolArguments.path + ' at ' + $ToolArguments.json_path }
-            return 'Read ' + $ToolArguments.path
+            if ($ToolArguments.json_path) { return 'Read ' + $path + ' at ' + $ToolArguments.json_path }
+            return 'Read ' + $path
         }
-        'list_files' { if ($Completed) { return 'Listed files in ' + $ToolArguments.path }; return 'Listing files' }
-        'search_text' { if ($Completed) { return 'Searched ' + $ToolArguments.path }; return 'Searching text' }
-        'write_file' { if ($Completed) { return 'Wrote ' + $ToolArguments.path }; return 'Writing file' }
-        'edit_file' { if ($Completed) { return 'Edited ' + $ToolArguments.path }; return 'Editing file' }
-        'create_directory' { if ($Completed) { return 'Directory ready: ' + $ToolArguments.path }; return 'Creating directory' }
+        'list_files' { if ($Completed) { return 'Listed files in ' + $path }; return 'Listing files' }
+        'search_text' { if ($Completed) { return 'Searched ' + $path }; return 'Searching text' }
+        'write_file' { if ($Completed) { return 'Wrote ' + $path }; return 'Writing file' }
+        'edit_file' { if ($Completed) { return 'Edited ' + $path }; return 'Editing file' }
+        'create_directory' { if ($Completed) { return 'Directory ready: ' + $path }; return 'Creating directory' }
         'run_command' { if ($Completed) { return 'Ran ' + (Get-FlintCommandText $ToolArguments) }; return 'Running ' + $ToolArguments.executor }
         'azure_request' { if ($Completed) { return 'Azure ' + $ToolArguments.method + ' ' + $ToolArguments.path }; return 'Azure ' + $ToolArguments.method }
         default { return $Name }
@@ -89,7 +190,7 @@ function Show-FlintToolResult {
         $ToolArguments = @{ executor = $ToolArguments.executor; arguments = $safeArguments }
     }
     if ($Result.status -eq 'ok') {
-        $label = Get-FlintToolLabel $Name $ToolArguments -Completed
+        $label = Get-FlintToolLabel $Name $ToolArguments -Completed -Root $Session.Root
         if ($Result.truncated) { $label += ' (output truncated)' }
         Write-Host (Protect-FlintText $Session ('  ' + [char]0x2022 + ' ' + $label)) -ForegroundColor DarkGray
     } elseif ($Result.status -eq 'pending') {
@@ -110,7 +211,7 @@ function Show-FlintToolResult {
         Write-Host (Protect-FlintText $Session ('  ! ' + $label)) -ForegroundColor Yellow
         if ($detail) { Write-Host ('    ' + $detail) -ForegroundColor DarkGray }
     }
-    if ($Result.result_path) { Write-Host (Protect-FlintText $Session ('    Saved response: ' + $Result.result_path)) -ForegroundColor DarkGray }
+    if ($Result.result_path) { Write-Host (Protect-FlintText $Session ('    Saved response: ' + (Get-FlintDisplayPath $Session.Root $Result.result_path))) -ForegroundColor DarkGray }
 }
 
 function Show-FlintContextTrimmed {
