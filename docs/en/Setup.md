@@ -14,7 +14,7 @@ api_key = <key>
 api_key_help = Copy the API key from <where your team keeps it>.
 ```
 
-- `endpoint`: the full HTTPS URL of the Azure AI Foundry Responses API, ending in `/openai/v1/responses`.
+- `endpoint`: the full HTTPS URL of the Microsoft Foundry Responses API, ending in `/openai/v1/responses`.
 - `deployment`: the name of the model deployment.
 - `context_window`: the deployment's context window in tokens, request and answer together, as given in the model's specifications. Flint limits the size of each request by it; see [Context budget](Sessions.md#context-budget).
 - `reasoning_effort`: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Higher levels think longer before answering. The available values depend on the deployment; when a value is not supported, the model service's error lists the supported ones.

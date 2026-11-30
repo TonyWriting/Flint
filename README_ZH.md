@@ -36,7 +36,7 @@ cd Flint
 
 ### 配置模型
 
-Flint 调用 Azure AI Foundry 的 Responses 接口，模型配置写在 `agent.ps1` 旁边的 `flint.ini` 中。
+Flint 调用 Microsoft Foundry 的 Responses 接口，模型配置写在 `agent.ps1` 旁边的 `flint.ini` 中。
 
 团队提供了[配置文件夹](docs/zh/Setup.md#配置文件夹)时，用它运行一次 `-Setup`。Flint 会生成 `flint.ini`、安装团队的插件，然后提示去哪里取 API key；把 key 粘贴到 `flint.ini` 中 `api_key =` 之后即可。
 
