@@ -154,6 +154,8 @@ class Recorder {
     $escape = [string][char]27
     $hidden = ConvertTo-Json -InputObject (Protect-FlintValue $null @(@{ name = ('DB_PASS' + $escape + '[0mWORD'); value = 'private-esc-value' }, @{ kind = ('Se' + $escape + '[0mcret'); data = @{ note = 'private-dictionary-data' } })) -Depth 8 -Compress
     Assert-True (-not $hidden.Contains('private-esc-value') -and -not $hidden.Contains('private-dictionary-data') -and $hidden.Contains('"note":"[redacted]"')) ('Redact through control sequences and in dictionaries: ' + $hidden)
+    $keys = ConvertTo-Json -InputObject (Protect-FlintValue $null @(@{ name = 'DB_PASSWORD'; ('val' + $escape + '[0mue') = 'private-key-value' }, @{ kind = 'Secret'; ('da' + $escape + '[0mta') = @{ note = 'private-key-data' } })) -Depth 8 -Compress
+    Assert-True (-not $keys.Contains('private-key-value') -and -not $keys.Contains('private-key-data')) ('Redact a value or data field whose own name hides behind a control sequence: ' + $keys)
     Assert-True (-not $camel.Contains('private-camel-value') -and -not $camel.Contains('private-app-secret') -and $camel.Contains('page-2') -and $camel.Contains('page-3')) ('Redact camelCase password and secret fields, and keep paging tokens: ' + $camel)
     Assert-True ((Protect-FlintValue $null '--overrides={"spec":{"replicas":2}}') -ceq '--overrides={"spec":{"replicas":2}}') 'Keep an option value without credentials as written.'
     Assert-True (-not ([string](Protect-FlintValue $null '--password=[private-bracket-value]')).Contains('private-bracket-value')) 'Keep text redaction for an option value that is not JSON.'

@@ -157,7 +157,7 @@ function Protect-FlintValue {
         if (-not $Untrusted -and $name -ceq 'encrypted_content' -and $Value.type -ceq 'reasoning') {
             # Service-issued reasoning state goes back unchanged; a pattern match inside it would break every later request.
             $safe[$safeName] = $item
-        } elseif ($secretData -and $name -cin @('data', 'stringData') -and $null -ne $item) {
+        } elseif ($secretData -and ($name -cin @('data', 'stringData') -or $safeName -cin @('data', 'stringData')) -and $null -ne $item) {
             # A Secret keeps its keys, so the model can see what it holds, but never its values.
             $keys = '[redacted]'
             if ($item -is [System.Collections.IDictionary]) { $entries = @($item.Keys) }
@@ -168,7 +168,7 @@ function Protect-FlintValue {
                 foreach ($entry in $entries) { $keys[(Protect-FlintText $Session ([string]$entry) $Secrets)] = '[redacted]' }
             }
             $safe[$safeName] = $keys
-        } elseif (($secretValue -and $name -ceq 'value') -or $name -match $SecretName -or $safeName -match $SecretName) {
+        } elseif (($secretValue -and ($name -ceq 'value' -or $safeName -ceq 'value')) -or $name -match $SecretName -or $safeName -match $SecretName) {
             # The cleaned name is checked too: control sequences removed from a name must not hide a credential field.
             $safe[$safeName] = '[redacted]'
         } else {
