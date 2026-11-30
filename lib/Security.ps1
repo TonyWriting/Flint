@@ -10,6 +10,20 @@ function Get-FlintSecretNamePattern {
     return '(?i)(?:^|[_-])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|password|passwd|client[-_]?secret|secret|accountkey|sig|signature|authorization)$'
 }
 
+function Get-FlintRedactionMarker {
+    # Every text redaction pattern needs one of these markers. Most text has none, and one check costs less than every replacement.
+    return '(?i)[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|PRIVATE KEY|Bearer|Basic|://|api[-_]?key|token|passw|secret|accountkey|sig|authorization|eyJ|sk-|gh[pousr]_|github_pat_'
+}
+
+function Get-FlintRedactionTrigger {
+    param([object[]]$Secrets)
+    # Redaction can change a string only when it holds a marker, one of Flint's credentials, or JSON, alone or after
+    # an option name. Matching more than that only costs time; the full redaction decides what changes.
+    $trigger = (Get-FlintRedactionMarker) + '|^\s*[[{]|^--?[A-Za-z][A-Za-z0-9-]*=\s*[[{]'
+    foreach ($secret in $Secrets) { $trigger += '|' + [regex]::Escape([string]$secret) }
+    return $trigger
+}
+
 function Test-FlintSecretInJson {
     param([hashtable]$Session, [AllowEmptyString()][string]$Json)
     # Checks serialized data that was redacted when it entered the session. A credential inside a JSON string
@@ -64,8 +78,7 @@ function Protect-FlintText {
     # Protect-FlintValue looks up the session credentials once for a whole value instead of once per string.
     if ($null -eq $Secrets) { $Secrets = @(Get-FlintSessionSecrets $Session) }
     foreach ($secret in $Secrets) { $Text = $Text.Replace($secret, '[redacted]') }
-    # Every pattern below needs one of these markers. Most text has none, and one check costs less than every replacement.
-    if ($Text -notmatch '(?i)[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|PRIVATE KEY|Bearer|Basic|://|api[-_]?key|token|passw|secret|accountkey|sig|authorization|eyJ|sk-|gh[pousr]_|github_pat_') { return $Text }
+    if ($Text -notmatch (Get-FlintRedactionMarker)) { return $Text }
     $Text = $Text -replace '\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)', ''
     $Text = $Text -replace '\x1b\[[0-?]*[ -/]*[@-~]', ''
     $Text = $Text -replace '[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', ''
@@ -83,7 +96,7 @@ function Protect-FlintText {
 }
 
 function Protect-FlintValue {
-    param([hashtable]$Session, $Value, [switch]$Untrusted, [object[]]$Secrets)
+    param([hashtable]$Session, $Value, [switch]$Untrusted, [object[]]$Secrets, [string]$Trigger, [string]$SecretName)
     # Untrusted values come from tools or were decoded from text. They never count as Flint's own
     # conversation items, whatever type they declare.
     if ($null -eq $Value) { return $null }
@@ -111,30 +124,43 @@ function Protect-FlintValue {
         }
         return Protect-FlintText $Session $Value $Secrets
     }
+    if (-not ($Value -is [array] -or $Value -is [System.Collections.IDictionary] -or $Value -is [pscustomobject])) { return $Value }
+    # A call per node is most of the cost of a large document in ConstrainedLanguage. The patterns are prepared once
+    # per document, and a number, a null or a string the trigger does not match is kept without a call: redaction
+    # would return it unchanged.
+    if (-not $Trigger) { $Trigger = Get-FlintRedactionTrigger $Secrets }
+    if (-not $SecretName) { $SecretName = Get-FlintSecretNamePattern }
     # ConvertFrom-Json can decorate arrays with PSObject metadata in Windows PowerShell.
     # Preserve their array shape before inspecting object properties.
     if ($Value -is [array]) {
-        $safeItems = @(foreach ($item in $Value) { Protect-FlintValue $Session $item -Untrusted:$Untrusted -Secrets $Secrets })
+        $safeItems = @(foreach ($item in $Value) {
+            if (($item -is [string] -and $item -match $Trigger) -or $item -is [array] -or $item -is [System.Collections.IDictionary] -or $item -is [pscustomobject]) {
+                Protect-FlintValue $Session $item -Untrusted:$Untrusted -Secrets $Secrets -Trigger $Trigger -SecretName $SecretName
+            } else { $item }
+        })
         return ,$safeItems
     }
-    if ($Value -is [System.Collections.IDictionary] -or $Value -is [pscustomobject]) {
-        $safe = [ordered]@{}
-        $names = @($Value.PSObject.Properties | ForEach-Object { $_.Name })
-        if ($Value -is [System.Collections.IDictionary]) { $names = @($Value.Keys) }
-        $secretName = Get-FlintSecretNamePattern
-        foreach ($name in $names) {
-            $safeName = Protect-FlintText $Session $name $Secrets
-            if (-not $Untrusted -and $name -ceq 'encrypted_content' -and $Value.type -ceq 'reasoning') {
-                # Service-issued reasoning state goes back unchanged; a pattern match inside it would break every later request.
-                $safe[$safeName] = $Value.$name
-            } elseif ($name -match $secretName -or $safeName -match $secretName) {
-                # The cleaned name is checked too: control sequences removed from a name must not hide a credential field.
-                $safe[$safeName] = '[redacted]'
-            } else { $safe[$safeName] = Protect-FlintValue $Session $Value.$name -Untrusted:$Untrusted -Secrets $Secrets }
+    $safe = [ordered]@{}
+    # Decoded JSON is read through its properties, which avoids looking up every value by name.
+    if ($Value -is [System.Collections.IDictionary]) { $members = @(foreach ($key in @($Value.Keys)) { @{ Name = $key; Value = $Value.$key } }) }
+    else { $members = $Value.PSObject.Properties }
+    foreach ($member in $members) {
+        $name = $member.Name; $item = $member.Value
+        $safeName = [string]$name
+        if ($safeName -match $Trigger) { $safeName = Protect-FlintText $Session $safeName $Secrets }
+        if (-not $Untrusted -and $name -ceq 'encrypted_content' -and $Value.type -ceq 'reasoning') {
+            # Service-issued reasoning state goes back unchanged; a pattern match inside it would break every later request.
+            $safe[$safeName] = $item
+        } elseif ($name -match $SecretName -or $safeName -match $SecretName) {
+            # The cleaned name is checked too: control sequences removed from a name must not hide a credential field.
+            $safe[$safeName] = '[redacted]'
+        } else {
+            if (($item -is [string] -and $item -match $Trigger) -or $item -is [array] -or $item -is [System.Collections.IDictionary] -or $item -is [pscustomobject]) {
+                $safe[$safeName] = Protect-FlintValue $Session $item -Untrusted:$Untrusted -Secrets $Secrets -Trigger $Trigger -SecretName $SecretName
+            } else { $safe[$safeName] = $item }
         }
-        return $safe
     }
-    return $Value
+    return $safe
 }
 
 function Assert-FlintFilePathText {

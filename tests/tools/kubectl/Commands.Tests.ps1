@@ -140,6 +140,9 @@ class Recorder {
     Assert-True (-not ([string](Protect-FlintValue $null '{"pass\u001b[0mword":"private-ansi-value"}')).Contains('private-ansi-value')) 'Redact a credential field whose name hides behind a terminal sequence.'
     Assert-True (-not ([string](Protect-FlintValue $null '--patch={"pass\u0077ord":"private-option-value"}')).Contains('private-option-value')) 'Redact credential fields in JSON written as an option value.'
     Assert-True (-not ([string](Protect-FlintValue $null '--patch= {"pass\u0077ord":"private-space-value"}')).Contains('private-space-value')) 'Redact JSON option values that start with whitespace.'
+    # Values that hold no redaction marker skip the full redaction, so Flint's own credentials must still be caught there.
+    $plain = ConvertTo-Json -InputObject (Protect-FlintValue $null @{ list = @('kept', 'Zq9-plain-credential'); note = 'id Zq9-plain-credential'; count = 3 } -Secrets @('Zq9-plain-credential')) -Depth 8 -Compress
+    Assert-True (-not $plain.Contains('Zq9-plain-credential') -and $plain.Contains('"kept"') -and $plain.Contains('"count":3')) ('Redact a credential that holds no marker inside arrays and objects: ' + $plain)
     Assert-True ((Protect-FlintValue $null '--overrides={"spec":{"replicas":2}}') -ceq '--overrides={"spec":{"replicas":2}}') 'Keep an option value without credentials as written.'
     Assert-True (-not ([string](Protect-FlintValue $null '--password=[private-bracket-value]')).Contains('private-bracket-value')) 'Keep text redaction for an option value that is not JSON.'
     $split = '{"note":"' + $Session.ApiKey.Substring(0, 4) + '\u001b[0m' + $Session.ApiKey.Substring(4) + '"}'
