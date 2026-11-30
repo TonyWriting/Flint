@@ -94,6 +94,27 @@ try {
     Assert-True ($null -eq $answer -and $outputs['call_3'].status -eq 'ok' -and $outputs['call_4'].status -eq 'skipped') 'Finish an in-flight write, then stop before the next call.'
     Assert-True ((Get-Content -LiteralPath (Join-Path $WorkRoot 'stop.txt') -Raw) -ceq 'kept') 'Keep the completed write.'
 
+    # A declined call ends the turn: the user answers next, so no model request waits on the decline.
+    New-Item -ItemType Directory -Path (Join-Path $TestRoot 'outside') -Force | Out-Null
+    $script:Declines = 0
+    function Read-FlintDirectoryApproval { param($Session, $Directory, $Target, $Operation) $script:Declines++; return 'n' }
+    $outside = @{ type = 'function_call'; call_id = 'call_5'; name = 'write_file'; arguments = '{"path":"..\\outside\\declined.txt","content":"no"}' }
+    $read6 = @{ type = 'function_call'; call_id = 'call_6'; name = 'read_file'; arguments = '{"path":"note.txt","start_line":1,"start_column":1,"max_lines":200,"json_path":null}' }
+    $script:Responses = @(New-TestResponse @($outside, $read6))
+    $script:StopWhen = { param($State) $false }
+    $requestCount = $script:Requests.Count
+    $screen = (& { $script:Declined = Invoke-AgentTurn $Session 'Write outside the working directory, then read the note.' 10 } 6>&1) | Out-String
+    $outputs = Get-TestOutputs
+    Assert-True ($null -eq $script:Declined -and $script:Requests.Count -eq ($requestCount + 1) -and $script:Declines -eq 1) 'End the turn at a declined call without another model request.'
+    Assert-True ($outputs['call_5'].status -eq 'denied' -and $outputs['call_6'].status -eq 'skipped' -and $outputs['call_6'].output -like '*declined an earlier call*') ('Mark calls after the declined one as not run: ' + $outputs['call_6'].output)
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $TestRoot 'outside\declined.txt')) -and $screen.Contains('Declined. Type what Flint should do instead.')) ('Tell the user that Flint waits for the next instruction: ' + $screen)
+    Assert-True ($Session.History[-1].type -eq 'function_call_output' -and -not $Session.TurnInterrupted) 'Add no stop note: the declined result already tells the model what happened.'
+    Assert-True (@(Get-TestEvents | Where-Object { $_.event -eq 'turn_stopped' })[-1].data.reason -eq 'declined') 'Record that the turn ended at a decline.'
+    $script:Responses = @(New-TestResponse @($final))
+    $answer = Invoke-AgentTurn $Session 'Keep the file inside the working directory instead.' 10
+    $requestInput = @($script:Requests[-1].payload.input)
+    Assert-True ($answer -ceq 'Resumed.' -and $requestInput[-2].type -eq 'function_call_output' -and $requestInput[-2].call_id -ceq 'call_6' -and $requestInput[-1].role -eq 'user') 'Send the declined result before the next instruction.'
+
     # Reads and model requests stop at once and their process tree is terminated.
     # The stop arrives as soon as the sleeper reports its PID; the process timeout bounds the wait if it never starts.
     $pidPath = Join-Path $TestRoot 'sleeper.pid'

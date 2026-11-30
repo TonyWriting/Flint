@@ -92,6 +92,9 @@ function Invoke-AgentTurn {
                     $result = Invoke-AgentTool $Session $call.name $call.arguments $call.call_id
                 }
                 Add-FlintToolOutput $Session $call.call_id $result $completed
+                # The user declined this call at the terminal, so the turn ends here: the next message says what to do
+                # instead, without first waiting for the model to reply to the decline. Calls after it are not run.
+                if ($result.status -eq 'denied') { $reason = 'declined'; return }
             }
             if ($progress.tool_count -ge $Session.MaxToolCalls) { $reason = 'tool_limit'; throw 'Tool-call limit reached. Results are retained; send /c to continue, or narrow the request.' }
         }
@@ -110,8 +113,13 @@ function Invoke-AgentTurn {
                 $result = @{ status = 'interrupted'; exit_code = $null; output = 'No confirmed tool result. Verify the actual state before repeating any write.' }
                 # The parallel finalizer pairs started reads; remaining calls never started on a user stop.
                 if ($reason -eq 'interrupted') { $result = @{ status = 'skipped'; exit_code = $null; output = 'Not run: the user stopped the turn before this call started.' } }
+                $eventName = 'tool_interrupted'
+                if ($reason -eq 'declined') {
+                    $result = @{ status = 'skipped'; exit_code = $null; output = 'Not run: the user declined an earlier call in this response.' }
+                    $eventName = 'tool_skipped'
+                }
                 Add-FlintToolOutput $Session $call.call_id $result $completed
-                Write-FlintEvent $Session 'tool_interrupted' @{ call_id = $call.call_id; result = $result } -BestEffort
+                Write-FlintEvent $Session $eventName @{ call_id = $call.call_id; result = $result } -BestEffort
             }
         }
         $Session.TurnInterrupted = $reason -in @('interrupted', 'cancelled')
@@ -127,5 +135,6 @@ function Invoke-AgentTurn {
         $Session.StopRequested = $false
         if ($reason -eq 'cancelled') { Show-FlintInterruption $Session }
         if ($reason -eq 'interrupted') { Show-FlintStopped $Session }
+        if ($reason -eq 'declined') { Show-FlintDeclined $Session }
     }
 }

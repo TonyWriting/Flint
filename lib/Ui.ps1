@@ -317,6 +317,12 @@ function Show-FlintInterruption {
     Write-Host 'Interrupted.' -ForegroundColor Yellow
 }
 
+function Show-FlintDeclined {
+    param([hashtable]$Session)
+    Clear-FlintProgress $Session
+    Write-Host 'Declined. Type what Flint should do instead.' -ForegroundColor Yellow
+}
+
 function Show-FlintStopped {
     param([hashtable]$Session)
     Clear-FlintProgress $Session
