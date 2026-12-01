@@ -7,7 +7,7 @@ try {
     Copy-Item -LiteralPath $config -Destination $runtimeConfig
     $launcher = Join-Path $TestRoot 'launch.ps1'
     Set-Content -LiteralPath $launcher -Encoding ASCII -Value @(
-        'param($CliPath, $LogDirectory, $WorkRoot, $ResumeId, [switch]$SinglePrompt, [string]$ReportedVersion)'
+        'param($CliPath, $LogDirectory, $WorkRoot, $ResumeId, [switch]$SinglePrompt, [switch]$Pick, [string]$ReportedVersion)'
         'if ($ReportedVersion) { $PSVersionTable[''PSVersion''] = [version]$ReportedVersion }'
         'if ($ExecutionContext.SessionState.LanguageMode -ne ''ConstrainedLanguage'') { $ExecutionContext.SessionState.LanguageMode = ''ConstrainedLanguage'' }'
         @'
@@ -27,9 +27,14 @@ if ($SinglePrompt) {
         $response = @{ status = 'completed'; output = $items; usage = @{ input_tokens = 10; output_tokens = 5; input_tokens_details = @{ cached_tokens = 3 }; output_tokens_details = @{ reasoning_tokens = 2 } } }
         Set-Content -LiteralPath $OutFile -Value (ConvertTo-Json -InputObject $response -Depth 16 -Compress) -Encoding UTF8
     }
-    & $CliPath -NoAzure -TrajectoryDirectory $LogDirectory -Resume $ResumeId -Prompt 'Create a report and mark it complete.'
-} else {
+    if ($ResumeId) { & $CliPath -NoAzure -TrajectoryDirectory $LogDirectory -Resume $ResumeId -Prompt 'Create a report and mark it complete.' }
+    else { & $CliPath -NoAzure -TrajectoryDirectory $LogDirectory -Prompt 'Create a report and mark it complete.' }
+} elseif ($Pick) {
+    & $CliPath -NoAzure -TrajectoryDirectory $LogDirectory -Resume
+} elseif ($ResumeId) {
     & $CliPath -NoAzure -TrajectoryDirectory $LogDirectory -Resume $ResumeId
+} else {
+    & $CliPath -NoAzure -TrajectoryDirectory $LogDirectory
 }
 if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
 '@
@@ -73,10 +78,16 @@ if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
     Assert-True ($LASTEXITCODE -eq 0) 'Resume and exit without sending a new message.'
     $idleTranscript = $output -join "`n"
     Assert-True ($idleTranscript.Contains('Report created and updated.') -and $idleTranscript.Contains('Token usage: total=45') -and $idleTranscript.Contains('-Resume ' + $resumeId)) 'Show history with unchanged usage and identity when no new request is sent.'
+    # -Resume without an ID lists the saved sessions; the answer 1 resumes the most recent one.
+    $output = @('1', '/exit') | & $powerShell -NoProfile -File $launcher -CliPath $cliPath -LogDirectory $promptLogs -WorkRoot $WorkRoot -Pick
+    Assert-True ($LASTEXITCODE -eq 0) 'Choose a session from the list through the actual CLI entry point.'
+    $pickedTranscript = $output -join "`n"
+    Assert-True ($pickedTranscript.Contains('Saved sessions in this working directory') -and $pickedTranscript.Contains($resumeId.Substring(0, 8)) -and
+        $pickedTranscript.Contains('Create a report and mark it complete.') -and $pickedTranscript.Contains('Report created and updated.') -and $pickedTranscript.Contains('-Resume ' + $resumeId)) ('List, choose and resume a session: ' + $pickedTranscript)
     $resumedEvents = @(Get-TestEvents $promptLog.FullName)
     Assert-True (@($resumedEvents | Where-Object { $_.event -eq 'tool_finished' }).Count -eq 2) 'Display past tool results without executing the tools again.'
     Assert-True (@($resumedEvents | Where-Object { $_.event -eq 'model_request' }).Count -eq 3) 'Do not call the model to display restored history.'
-    Assert-True (@($resumedEvents | Where-Object { $_.event -eq 'session_resumed' }).Count -eq 2) 'Record both continuations in the same trajectory.'
+    Assert-True (@($resumedEvents | Where-Object { $_.event -eq 'session_resumed' }).Count -eq 3 -and @(Get-ChildItem -LiteralPath $promptLogs -Filter *.jsonl).Count -eq 1) 'Record every continuation in the same trajectory.'
     for ($i = 0; $i -lt $resumedEvents.Count; $i++) { Assert-True ($resumedEvents[$i].sequence -eq ($i + 1) -and $resumedEvents[$i].session_id -ceq $resumeId) 'Append sequential events without changing session identity.' }
     # Configuration errors are covered in-process by agent\Config; here the entry point must fail before any session starts.
     $rejectedLogs = Join-Path $TestRoot 'rejected-logs'

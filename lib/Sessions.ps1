@@ -31,7 +31,7 @@ function New-AgentSession {
         [string]$ConfigFile,
         [int]$RequestTimeoutSec = 300, [int]$ToolTimeoutSec = 30,
         [int]$MaxToolCalls = 80, [int]$MaxOutputTokens = 16384,
-        [string]$TrajectoryDirectory, [string]$Resume,
+        [string]$TrajectoryDirectory, [string]$Resume, [switch]$ChooseSession,
         [switch]$NoAzure, [ValidateRange(1, 8)][int]$MaxParallelTools = 4, [string]$PluginDirectory
     )
     $root = Get-Item -LiteralPath (Get-Location).Path -Force -ErrorAction Stop
@@ -53,9 +53,10 @@ function New-AgentSession {
     Assert-FlintNoLinkInPath $logDirectory.FullName 'TrajectoryDirectory must be a filesystem directory without junctions or symlinks.'
     $saved = $null
     if ($Resume) { $saved = Read-FlintSession $Resume $logDirectory.FullName $root.FullName }
-    $started = [datetime]::UtcNow; $sequence = 0; $startEvent = 'session_started'
+    elseif ($ChooseSession) { $saved = Select-FlintSavedSession $logDirectory.FullName $root.FullName }
+    $started = [datetime]::UtcNow; $sequence = 0; $startEvent = 'session_started'; $resumedFrom = ''
     if ($saved) {
-        $id = $saved.id; $logPath = $saved.trajectory_path
+        $id = $saved.id; $logPath = $saved.trajectory_path; $resumedFrom = $saved.id
         $started = $saved.started; $sequence = $saved.event_sequence; $startEvent = 'session_resumed'
     } else {
         $id = [guid]::NewGuid().ToString('N')
@@ -69,7 +70,7 @@ function New-AgentSession {
         History = @(); Tools = @(Get-AgentTools); Instructions = Get-FlintInstructions -Plugins @($plugins.loaded)
         TrajectoryPath = $logPath; EventSequence = $sequence; LogFailed = $false
         EntryPath = Join-Path $installRoot 'agent.ps1'
-        ResumeReady = $false; ResumedFrom = $Resume
+        ResumeReady = $false; ResumedFrom = $resumedFrom
         NoAzure = [bool]$NoAzure
         Azure = @{ Initialized = $false; Status = 'unavailable'; Message = 'Azure has not been initialized. Restart Flint to initialize Azure authentication.' }
         ProtectedPaths = @($config.ConfigPath, $logDirectory.FullName)
@@ -112,7 +113,7 @@ function New-AgentSession {
         powershell_version = [string]$PSVersionTable.PSVersion; request_timeout_sec = $RequestTimeoutSec
         tool_timeout_sec = $ToolTimeoutSec; max_tool_calls = $MaxToolCalls; max_parallel_tools = $MaxParallelTools
         context_window = $session.ContextWindow; max_output_tokens = $MaxOutputTokens; reasoning_effort = $session.Effort
-        resumed_from = $Resume; instructions = $session.Instructions; tools = $session.Tools
+        resumed_from = $resumedFrom; instructions = $session.Instructions; tools = $session.Tools
         plugins = @(Get-FlintPluginRecords $session.Plugins); plugin_errors = @($session.PluginErrors)
     }
     # The commit is read from .git, without git itself; an installation that is not a git clone records none.
@@ -179,12 +180,60 @@ function Write-FlintCheckpoint {
     $Session.ResumeReady = -not $Session.LogFailed
 }
 
+function Resolve-FlintResumeArguments {
+    param([switch]$Resume, [string]$Prompt, [string]$SessionId)
+    # PowerShell needs a value after a string parameter, so -Resume is a switch and the session ID arrives as a
+    # positional value: in $Prompt, or in $SessionId when -Prompt is given by name. With -Resume, the value that
+    # looks like a session ID is the ID, and any other value is the question.
+    if (-not $Resume) {
+        if ($SessionId) { throw ("Unexpected argument '" + $SessionId + "'. Put the whole question in quotes, or resume a session with -Resume <session-id>.") }
+        return @{ Id = ''; Prompt = $Prompt }
+    }
+    $pattern = '^[a-fA-F0-9]{4,32}$'
+    $ids = @(@($Prompt, $SessionId) | Where-Object { $_ -match $pattern })
+    $questions = @(@($Prompt, $SessionId) | Where-Object { $_ -and $_ -notmatch $pattern })
+    if ($ids.Count -gt 1 -or $questions.Count -gt 1) { throw 'Give -Resume one session ID, or none to choose from the saved sessions, and at most one question.' }
+    $start = @{ Id = ''; Prompt = '' }
+    if ($ids.Count -gt 0) { $start.Id = [string]$ids[0] }
+    if ($questions.Count -gt 0) { $start.Prompt = [string]$questions[0] }
+    return $start
+}
+
+function Get-FlintSessionFiles {
+    param([string]$Directory)
+    # A trajectory name ends with -<session ID>.jsonl; the most recently active comes first.
+    return @(Get-ChildItem -LiteralPath $Directory -Filter '*.jsonl' -File -ErrorAction Stop |
+        Where-Object { $_.Name -match '-[a-f0-9]{32}\.jsonl$' -and -not ($_.Attributes -band 1024) } |
+        Sort-Object -Property LastWriteTimeUtc -Descending)
+}
+
+function Get-FlintSessionSummary {
+    param($File)
+    # The questions tell sessions apart. Only their lines are parsed: the rest of a trajectory can be megabytes.
+    $inputs = @(Select-String -LiteralPath $File.FullName -Pattern '"event":"user_input"' -SimpleMatch -Encoding UTF8 -ErrorAction Stop)
+    if ($inputs.Count -eq 0) { return $null }
+    $texts = @(foreach ($line in @($inputs[0], $inputs[-1])) {
+        $text = ''
+        try { $text = [string](ConvertFrom-Json -InputObject $line.Line -ErrorAction Stop).data.text } catch { }
+        $text
+    })
+    return @{
+        id = $File.Name.Substring($File.Name.Length - 38, 32).ToLowerInvariant(); last_active = $File.LastWriteTime
+        asks = $inputs.Count; first = $texts[0]; last = $texts[1]
+    }
+}
+
 function Read-FlintSession {
     param([string]$Id, [string]$Directory, [string]$Root)
-    if ($Id -notmatch '^[a-fA-F0-9]{32}$') { throw 'Resume requires the 32-character session ID printed by Flint at exit.' }
-    $files = @(Get-ChildItem -LiteralPath $Directory -Filter ('*-' + $Id + '.jsonl') -File -ErrorAction Stop)
-    if ($files.Count -ne 1) { throw "Session '$Id' was not found uniquely. Run from its original working directory, with its original -TrajectoryDirectory if configured." }
+    if ($Id -notmatch '^[a-fA-F0-9]{4,32}$') { throw 'Resume requires a session ID, as shown at exit or by -Resume; its first characters are enough when no other session starts with them.' }
+    # A trajectory name ends with -<session ID>.jsonl, so a prefix is followed by hex digits up to the extension.
+    $prefix = $Id.ToLowerInvariant()
+    $name = '-' + $prefix + '[a-f0-9]{' + (32 - $prefix.Length) + '}\.jsonl$'
+    $files = @(Get-ChildItem -LiteralPath $Directory -Filter ('*-' + $prefix + '*.jsonl') -File -ErrorAction Stop | Where-Object { $_.Name -match $name })
+    if ($files.Count -eq 0) { throw "Session '$Id' was not found. Run from its original working directory, with its original -TrajectoryDirectory if configured." }
+    if ($files.Count -gt 1) { throw ("Session ID '" + $Id + "' matches " + $files.Count + ' sessions. Give more of the ID.') }
     if ($files[0].Attributes -band 1024) { throw 'Session trajectories cannot be symlinks.' }
+    $Id = $files[0].Name.Substring($files[0].Name.Length - 38, 32)
     $checkpoint = $null; $sequence = 0; $pending = $false; $started = $null
     $logged = @(); $history = @()
     Get-Content -LiteralPath $files[0].FullName -Encoding UTF8 -ErrorAction Stop | ForEach-Object {

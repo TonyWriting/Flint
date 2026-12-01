@@ -159,7 +159,8 @@ function Write-FlintTable {
             if ($c -lt $Rows[$r].Cells.Count) { $text = $Rows[$r].Cells[$c] }
             # Preserve extra cells in the final column instead of silently losing content.
             if ($c -eq $columns - 1 -and $Rows[$r].Cells.Count -gt $columns) { $text = $Rows[$r].Cells[$c..($Rows[$r].Cells.Count - 1)] -join ' | ' }
-            $runs = @(Get-FlintInlineRuns $text $color)
+            # A cell can also hold prepared runs, for text that must not be read as Markdown.
+            if ($text -is [hashtable]) { $runs = @($text.Runs) } else { $runs = @(Get-FlintInlineRuns $text $color) }
             # A cell with line breaks is as wide as its widest line.
             foreach ($line in @(Split-FlintRuns $runs 2147483647)) { if ($line.Width -gt $widths[$c]) { $widths[$c] = $line.Width } }
             $cells += @{ Runs = $runs }

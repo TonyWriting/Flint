@@ -270,6 +270,114 @@ function Show-FlintHistory {
     }
 }
 
+function Get-FlintShortText {
+    param([string]$Text, [int]$Width)
+    # One line of at most $Width terminal cells; a longer text ends with an ellipsis.
+    $Text = ((Protect-FlintText $null $Text) -replace '[\s\x00-\x1f\x7f]+', ' ').Trim()
+    if ((Get-FlintDisplayWidth $Text) -le $Width) { return $Text }
+    $short = ''; $used = 0
+    foreach ($unit in @(Get-FlintDisplayUnits $Text)) {
+        if ($used + $unit.Width -gt $Width - 1) { break }
+        $short += $unit.Text; $used += $unit.Width
+    }
+    return $short + [char]0x2026
+}
+
+function Format-FlintSessionTime {
+    param([datetime]$Time)
+    $today = (Get-Date).Date
+    $clock = '{0:D2}:{1:D2}' -f $Time.Hour, $Time.Minute
+    if ($Time.Date -eq $today) { return 'today ' + $clock }
+    if ($Time.Date -eq $today.AddDays(-1)) { return 'yesterday ' + $clock }
+    if ($Time.Year -eq $today.Year) { return ('{0:D2}-{1:D2} ' -f $Time.Month, $Time.Day) + $clock }
+    return '{0:D4}-{1:D2}-{2:D2}' -f $Time.Year, $Time.Month, $Time.Day
+}
+
+function Show-FlintSessionTable {
+    param([hashtable]$Ui, [object[]]$Sessions)
+    $rows = @(@{ Cells = @('#', 'ID', 'Last active', 'Asks', 'Conversation') })
+    foreach ($entry in $Sessions) {
+        $rows += @{ Cells = @([string]$entry.number, $entry.id.Substring(0, 8), (Format-FlintSessionTime $entry.last_active), [string]$entry.asks, '') }
+    }
+    # The questions are cut to one line each, in the width the other columns leave.
+    $used = 3 * 5 + 1
+    for ($c = 0; $c -lt 4; $c++) {
+        $width = 2
+        foreach ($row in $rows) { if ($row.Cells[$c].Length -gt $width) { $width = $row.Cells[$c].Length } }
+        $used += $width
+    }
+    $width = (Get-FlintTerminalWidth) - 1 - $used
+    if ($width -lt 12) { $width = 12 }
+    for ($r = 1; $r -lt $rows.Count; $r++) {
+        $entry = $Sessions[$r - 1]
+        $runs = @(@{ Text = (Get-FlintShortText $entry.first $width); Color = 'Gray'; Link = '' })
+        # The latest question shows where the session stopped.
+        if ($entry.asks -gt 1) {
+            $runs += @{ Text = ''; Color = 'Gray'; Link = ''; Break = $true }
+            $runs += @{ Text = (Get-FlintShortText ('Last: ' + $entry.last) $width); Color = 'DarkGray'; Link = '' }
+        }
+        $rows[$r].Cells[4] = @{ Runs = $runs }
+    }
+    Write-FlintTable $rows @('right', 'left', 'left', 'right', 'left') $Ui
+}
+
+function Select-FlintSavedSession {
+    param([string]$Directory, [string]$Root)
+    # Lists the saved sessions of this working directory, ten at a time, and returns the chosen saved session,
+    # or $null to start a new one. A session without a question has nothing to resume and is not listed.
+    $ui = @{}
+    Initialize-FlintUi $ui
+    $files = @(Get-FlintSessionFiles $Directory)
+    $listed = @(); $scanned = 0; $more = $true
+    while ($true) {
+        if ($more) {
+            $more = $false
+            $page = @()
+            while ($page.Count -lt 10 -and $scanned -lt $files.Count) {
+                $entry = Get-FlintSessionSummary $files[$scanned]
+                $scanned++
+                if ($entry) { $entry.number = $listed.Count + $page.Count + 1; $page += $entry }
+            }
+            if ($listed.Count -eq 0 -and $page.Count -eq 0) {
+                Write-Host 'No saved sessions in this working directory. Starting a new session.' -ForegroundColor DarkGray
+                return $null
+            }
+            if ($page.Count -eq 0) { Write-Host 'No more sessions.' -ForegroundColor DarkGray }
+            else {
+                if ($listed.Count -eq 0) { Write-Host 'Saved sessions in this working directory, most recent first:' -ForegroundColor DarkGray }
+                Show-FlintSessionTable $ui $page
+                $listed += $page
+            }
+        }
+        $hint = 'Number or ID to resume'
+        if ($scanned -lt $files.Count) { $hint += ', m for more' }
+        Write-FlintColoredText ($hint + ', Enter for a new session: ') $ui -Color Green -NoNewline
+        $answer = Read-Host
+        $choice = ([string]$answer).Trim()
+        if (-not $choice) {
+            Write-Host 'Starting a new session.' -ForegroundColor DarkGray
+            return $null
+        }
+        if ($choice -ieq 'm') {
+            if ($scanned -lt $files.Count) { $more = $true } else { Write-Host 'No more sessions.' -ForegroundColor DarkGray }
+            continue
+        }
+        # A session that cannot be resumed says why, and the list stays open for another choice. The reason can quote
+        # the trajectory, so it is shown without terminal controls.
+        try { return Read-FlintSession (Get-FlintSessionChoice $choice $listed) $Directory $Root }
+        catch { Write-Host (Protect-FlintText $null $_.Exception.Message) -ForegroundColor Yellow }
+    }
+}
+
+function Get-FlintSessionChoice {
+    param([string]$Choice, [object[]]$Listed)
+    # A number within the list chooses its row, however long the list. A session ID has at least 4 characters, so
+    # a shorter number outside the list is a mistyped row; any other answer is read as an ID.
+    if ($Choice -match '^\d{1,9}$' -and [int]$Choice -ge 1 -and [int]$Choice -le $Listed.Count) { return $Listed[[int]$Choice - 1].id }
+    if ($Choice -match '^\d{1,3}$') { throw ('Type a number from 1 to ' + $Listed.Count + '.') }
+    return $Choice
+}
+
 function Show-FlintError {
     param([hashtable]$Session, [string]$Message)
     Clear-FlintProgress $Session
