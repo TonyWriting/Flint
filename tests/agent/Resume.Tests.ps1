@@ -80,6 +80,23 @@ try {
     $january = $today.AddDays(1 - $today.DayOfYear).AddHours(7)
     if ($january -lt $today.AddDays(-1)) { Assert-True ((Format-FlintSessionTime $january) -ceq '01-01 07:00') 'Give the month and day within this year.' }
 
+    # A row number is read as a number however long the list; other digits can start an ID.
+    $many = @(1..1000 | ForEach-Object { @{ id = ('{0:x32}' -f $_) } })
+    Assert-True ((Get-FlintSessionChoice '1000' $many) -ceq ('{0:x32}' -f 1000) -and (Get-FlintSessionChoice '1001' $many) -ceq '1001') 'Choose row 1000 by its number.'
+    Assert-Throws { Get-FlintSessionChoice '0' $many } '*from 1 to 1000*'
+    Assert-True ((Get-FlintSessionChoice '1234' @($many[0])) -ceq '1234') 'Read four or more digits outside the list as an ID.'
+
+    # A trajectory can be edited, so a reason that quotes it reaches the terminal without its controls.
+    $escape = [string][char]27
+    $forged = [guid]::NewGuid().ToString('N')
+    $text = (Get-Content -LiteralPath $numbered[0].TrajectoryPath -Raw -Encoding UTF8).Replace($numbered[0].Id, $forged)
+    $text = $text.Replace('"root":' + (ConvertTo-Json $WorkRoot), '"root":' + (ConvertTo-Json ($WorkRoot + $escape + '[2J')))
+    Set-Content -LiteralPath (Join-Path $directory ('20250102-000000-' + $forged + '.jsonl')) -Value $text -Encoding UTF8 -NoNewline
+    Set-ItemProperty -LiteralPath (Join-Path $directory ('20250102-000000-' + $forged + '.jsonl')) -Name LastWriteTime -Value $now.AddDays(-500)
+    $script:Writes = @(); $script:Answers = @($forged.Substring(0, 8), '')
+    $null = Select-FlintSavedSession $directory $WorkRoot
+    Assert-True ((Get-UiText).Contains('original working directory') -and -not (Get-UiText).Contains($escape)) 'Remove terminal controls from the reason a session cannot be resumed.'
+
     # Read-FlintSession accepts a unique prefix of a session ID in any letter case.
     Assert-True ((Read-FlintSession $recent.Id.Substring(0, 6).ToUpperInvariant() $directory $WorkRoot).id -ceq $recent.Id) 'Resume by a unique prefix.'
     foreach ($suffix in @('1', '2')) { Set-Content -LiteralPath (Join-Path $directory ('20250101-000000-abcdef' + ('0' * 25) + $suffix + '.jsonl')) -Value '' -Encoding UTF8 }

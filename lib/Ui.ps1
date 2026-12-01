@@ -362,18 +362,20 @@ function Select-FlintSavedSession {
             if ($scanned -lt $files.Count) { $more = $true } else { Write-Host 'No more sessions.' -ForegroundColor DarkGray }
             continue
         }
-        $id = $choice
-        if ($choice -match '^\d{1,3}$') {
-            if ([int]$choice -lt 1 -or [int]$choice -gt $listed.Count) {
-                Write-Host ('Type a number from 1 to ' + $listed.Count + '.') -ForegroundColor Yellow
-                continue
-            }
-            $id = $listed[[int]$choice - 1].id
-        }
-        # A session that cannot be resumed says why, and the list stays open for another choice.
-        try { return Read-FlintSession $id $Directory $Root }
-        catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+        # A session that cannot be resumed says why, and the list stays open for another choice. The reason can quote
+        # the trajectory, so it is shown without terminal controls.
+        try { return Read-FlintSession (Get-FlintSessionChoice $choice $listed) $Directory $Root }
+        catch { Write-Host (Protect-FlintText $null $_.Exception.Message) -ForegroundColor Yellow }
     }
+}
+
+function Get-FlintSessionChoice {
+    param([string]$Choice, [object[]]$Listed)
+    # A number within the list chooses its row, however long the list. A session ID has at least 4 characters, so
+    # a shorter number outside the list is a mistyped row; any other answer is read as an ID.
+    if ($Choice -match '^\d{1,9}$' -and [int]$Choice -ge 1 -and [int]$Choice -le $Listed.Count) { return $Listed[[int]$Choice - 1].id }
+    if ($Choice -match '^\d{1,3}$') { throw ('Type a number from 1 to ' + $Listed.Count + '.') }
+    return $Choice
 }
 
 function Show-FlintError {
