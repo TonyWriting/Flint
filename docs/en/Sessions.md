@@ -30,7 +30,7 @@ Flint records each session as a **trajectory**, saved by default in `.flint/traj
 
 `-TrajectoryDirectory` changes where trajectories are saved; Azure and kubectl result files stay in `.flint/results/` in the working directory. When the working directory is a Git repository, add `.flint/` to its `.gitignore`.
 
-`-Resume <session-id>` restores the conversation and usage from the trajectory and must run in the original working directory. A resumed session uses the currently installed plugins and starts without earlier approvals.
+`-Resume` lists the sessions saved in the working directory, most recently active first, and resumes the one you choose; the `-Resume <session-id>` command shown at exit resumes its session directly. Resuming restores the conversation and usage from the trajectory and must run in the original working directory. A resumed session uses the currently installed plugins and starts without earlier approvals.
 
 ## Command-line parameters
 

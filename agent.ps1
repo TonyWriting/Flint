@@ -2,7 +2,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$Prompt,
-    [string]$Resume,
+    # -Resume alone lists the saved sessions; -Resume <session-id> resumes one. Resolve-FlintResumeArguments
+    # explains why the ID binds as a positional value.
+    [switch]$Resume,
+    [Parameter(Position = 1)][string]$SessionId,
     [ValidateRange(1, 1000)][int]$MaxTurns = 30,
     [ValidateRange(1, 300)][int]$RequestTimeoutSec = 300,
     [ValidateRange(1, 300)][int]$ToolTimeoutSec = 30,
@@ -63,7 +66,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     $session = $null
     $exitReason = 'cancelled'
     try {
-        $session = New-AgentSession -Resume $Resume `
+        $start = Resolve-FlintResumeArguments -Resume:$Resume -Prompt $Prompt -SessionId $SessionId
+        $session = New-AgentSession -Resume $start.Id -ChooseSession:($Resume -and -not $start.Id) `
             -RequestTimeoutSec $RequestTimeoutSec -ToolTimeoutSec $ToolTimeoutSec `
             -MaxToolCalls $MaxToolCalls -MaxParallelTools $MaxParallelTools -MaxOutputTokens $MaxOutputTokens `
             -TrajectoryDirectory $TrajectoryDirectory `
@@ -72,8 +76,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         Show-FlintSession $session
         Initialize-FlintAzure $session
         if ($session.ResumedFrom) { Show-FlintHistory $session }
-        if ($Prompt) {
-            $answer = Invoke-AgentTurn -Session $session -UserPrompt $Prompt
+        if ($start.Prompt) {
+            $answer = Invoke-AgentTurn -Session $session -UserPrompt $start.Prompt
             if ($null -ne $answer) { Show-FlintAnswer $session $answer }
         } else {
             while ($true) {

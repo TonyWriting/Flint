@@ -67,8 +67,8 @@ powershell.exe -NoProfile -File .\agent.ps1
 # Ask one question and exit.
 powershell.exe -NoProfile -File .\agent.ps1 -Prompt 'Summarize the logs in this directory.'
 
-# Resume a saved session from the same working directory.
-powershell.exe -NoProfile -File .\agent.ps1 -Resume '<session-id>'
+# Choose a session saved in this working directory and resume it.
+powershell.exe -NoProfile -File .\agent.ps1 -Resume
 
 # Use only file and Kubernetes tools, without Azure sign-in.
 powershell.exe -NoProfile -File .\agent.ps1 -NoAzure
