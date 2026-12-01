@@ -1,13 +1,15 @@
 function Get-FlintInlineRuns {
     param([string]$Text, [string]$Color = 'Gray')
-    # Keep code spans opaque. URLs may contain escaped or one level of balanced parentheses.
+    # Keep code spans opaque. URLs may contain escaped or one level of balanced parentheses. A <br> tag, the way
+    # GitHub Markdown breaks a line inside a table cell, becomes a line break.
     $token = '(?<ticks>`+)(?<code>.+?)\k<ticks>(?!`)|\*\*(?<bold>.+?)\*\*|' +
         '(?<image>!)?\[(?<label>(?:\\.|[^\]\\])*)\]\(\s*(?<url><[^<>]+>|(?:\\.|[^()\s\\]|\([^()\s]*\))+)(?:\s+"[^"]*"|\s+''[^'']*'')?\s*\)|' +
-        '<(?<auto>https?://[^<>\s]+)>|\\(?<escaped>[\\`*{}\[\]()#+.!_|>-])'
+        '<(?<auto>https?://[^<>\s]+)>|\\(?<escaped>[\\`*{}\[\]()#+.!_|>-])|(?<linebreak><br\s*/?>)'
     while ($Text -match ('^(?<before>.*?)(?:' + $token + ')(?<after>.*)$')) {
         $match = $Matches
         if ($match.before) { @{ Text = $match.before; Color = $Color; Link = '' } }
         if ($match.ticks) { @{ Text = $match.code; Color = 'Blue'; Link = '' } }
+        elseif ($match.linebreak) { @{ Text = ''; Color = $Color; Link = ''; Break = $true } }
         elseif ($match.bold) { Get-FlintInlineRuns $match.bold 'White' }
         elseif ($match.escaped) { @{ Text = $match.escaped; Color = $Color; Link = '' } }
         else {
@@ -37,6 +39,7 @@ function Get-FlintInlineRuns {
 function Write-FlintRuns {
     param([object[]]$Runs, [hashtable]$Session, [switch]$NoNewline)
     foreach ($run in $Runs) {
+        if ($run.Break) { Write-Host ''; continue }
         $text = $run.Text
         # Generate OSC 8 only after sanitization, for validated web URLs in a live VT terminal.
         if ($run.Link -and $Session -and $Session.Ui -and $Session.Ui.Live -and $Session.Ui.Ansi) {
@@ -91,6 +94,11 @@ function Split-FlintRuns {
     param([object[]]$Runs, [int]$Width)
     $line = @{ Runs = @(); Width = 0 }
     foreach ($run in $Runs) {
+        if ($run.Break) {
+            $line
+            $line = @{ Runs = @(); Width = 0 }
+            continue
+        }
         $buffer = ''
         foreach ($unit in @(Get-FlintDisplayUnits $run.Text)) {
             if ($line.Width + $unit.Width -gt $Width -and $line.Width -gt 0) {
@@ -152,8 +160,8 @@ function Write-FlintTable {
             # Preserve extra cells in the final column instead of silently losing content.
             if ($c -eq $columns - 1 -and $Rows[$r].Cells.Count -gt $columns) { $text = $Rows[$r].Cells[$c..($Rows[$r].Cells.Count - 1)] -join ' | ' }
             $runs = @(Get-FlintInlineRuns $text $color)
-            $width = Get-FlintDisplayWidth (($runs | ForEach-Object { $_.Text }) -join '')
-            if ($width -gt $widths[$c]) { $widths[$c] = $width }
+            # A cell with line breaks is as wide as its widest line.
+            foreach ($line in @(Split-FlintRuns $runs 2147483647)) { if ($line.Width -gt $widths[$c]) { $widths[$c] = $line.Width } }
             $cells += @{ Runs = $runs }
         }
         $prepared += @{ Cells = $cells }

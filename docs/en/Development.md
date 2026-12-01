@@ -13,7 +13,7 @@ Flint has three parts: the entry script, the runtime and the model tools. `lib/`
 | `tools/Files.ps1`, `Reading.ps1`, `Searching.ps1` | File operations, paged reads and text search. |
 | `tools/Commands.ps1`, `tools/permissions/` | kubectl execution, change constraints for guarded resources, and the standard Kubernetes read-only rules. |
 | `tools/azure/` | Azure authentication, authorization and ARM requests. |
-| `tools/Worker.ps1` | Entry point of the tool subprocess; validates the request and dispatches it to the tool. `read_file` on a file of at most 256 KiB, or with `json_path`, runs directly in the main process without a subprocess; larger files, directory listings and searches have no upper bound on their work, so they still run in a subprocess, within the tool time limit and stoppable at once. |
+| `tools/Worker.ps1` | Entry point of the tool subprocess; validates the request and dispatches it to the tool. `read_file` and `search_text` on a file of at most 8 MiB, the `json_path` limit, run directly in the main process without a subprocess; larger files and directory listings have no upper bound on their work, so they still run in a subprocess, within the tool time limit and stoppable at once. |
 | `tests/` | Offline tests, organized like the code. |
 
 To decide where code belongs, look at what it is responsible for: Windows process argument escaping belongs in `lib/Runtime.ps1`, Azure token acquisition in `tools/azure/Auth.ps1`, and kubectl argument constraints in `tools/Commands.ps1`. Code specific to one tool stays in that tool's directory, even when it is called from several places.

@@ -9,9 +9,9 @@ function Invoke-AgentResponse {
     return $reply
 }
 function New-ParallelRead {
-    param([string]$Path, [string]$Keyword = 'original')
-    # Searches run in workers; file reads run in the main process.
-    return New-TestFunctionCall search_text @{ path = $Path; keyword = $Keyword; start_line = 1; max_matches = 50 }
+    param([string]$Path)
+    # Listings run in workers; reads and searches of small files run in the main process.
+    return New-TestFunctionCall list_files @{ path = $Path; name_filter = '*'; offset = 0 }
 }
 function Set-ParallelReplies {
     param([object[]]$Calls)
@@ -56,42 +56,45 @@ Set-Content -LiteralPath (Join-Path $traceDirectory ($traceName + '.end.json')) 
     $Session.ToolTimeoutSec = 20
     foreach ($name in @('slow-a.txt', 'slow-b.txt', 'fast.txt', 'changed.txt', 'slow-1.txt', 'slow-2.txt', 'slow-3.txt', 'hang-timeout.txt', 'fast-timeout.txt', 'fast-stop.txt', 'hang-stop.txt', 'never-stop.txt', 'fast-log.txt', 'hang-log.txt')) {
         Set-Content -LiteralPath (Join-Path $WorkRoot $name) -Value 'original' -Encoding UTF8 -NoNewline
+        New-Item -ItemType Directory -Path (Join-Path $WorkRoot ($name -replace '\.txt$', '')) | Out-Null
     }
-    $a = New-ParallelRead 'slow-a.txt'; $b = New-ParallelRead 'slow-b.txt'
-    $write = New-TestFunctionCall write_file @{ path = 'changed.txt'; content = 'updated' }
-    $after = New-ParallelRead 'changed.txt' 'updated'; $fast = New-ParallelRead 'fast.txt'
+    $a = New-ParallelRead 'slow-a'; $b = New-ParallelRead 'slow-b'
+    $write = New-TestFunctionCall write_file @{ path = 'changed\new.txt'; content = 'updated' }
+    $after = New-ParallelRead 'changed'; $fast = New-ParallelRead 'fast'
     Set-ParallelReplies @($a, $b, $write, $after, $fast)
     Assert-True ((Invoke-AgentTurn $Session 'Read, update, and verify.' 2) -eq 'Done.') 'Complete a mixed tool batch.'
-    $aStart = Read-ParallelTrace 'search_text-slow-a.txt' start; $aEnd = Read-ParallelTrace 'search_text-slow-a.txt' end
-    $bStart = Read-ParallelTrace 'search_text-slow-b.txt' start; $bEnd = Read-ParallelTrace 'search_text-slow-b.txt' end
-    $writeStart = Read-ParallelTrace 'write_file-changed.txt' start; $writeEnd = Read-ParallelTrace 'write_file-changed.txt' end
-    $afterStart = Read-ParallelTrace 'search_text-changed.txt' start
+    $aStart = Read-ParallelTrace 'list_files-slow-a' start; $aEnd = Read-ParallelTrace 'list_files-slow-a' end
+    $bStart = Read-ParallelTrace 'list_files-slow-b' start; $bEnd = Read-ParallelTrace 'list_files-slow-b' end
+    $writeStart = Read-ParallelTrace 'write_file-new.txt' start; $writeEnd = Read-ParallelTrace 'write_file-new.txt' end
+    $afterStart = Read-ParallelTrace 'list_files-changed' start
     Assert-True ($aStart.ticks -lt $bEnd.ticks -and $bStart.ticks -lt $aEnd.ticks) 'Overlap independent read workers.'
     Assert-True ($writeStart.ticks -gt $aEnd.ticks -and $writeStart.ticks -gt $bEnd.ticks -and $afterStart.ticks -gt $writeEnd.ticks) 'Do not move reads across a write barrier.'
     $outputs = Get-ParallelOutputs
-    Assert-True ($outputs.Count -eq 5 -and $outputs[$after.call_id].matches_returned -eq 1) 'Pair results with call IDs and observe the completed write.'
+    Assert-True ($outputs.Count -eq 5 -and 'new.txt' -in (ConvertFrom-Json $outputs[$after.call_id].output).entries) 'Pair results with call IDs and observe the completed write.'
     Assert-True ($aStart.mode -eq 'ConstrainedLanguage' -and -not (Test-Path -LiteralPath $aStart.request_path)) 'Run real constrained workers and remove their temporary requests.'
     Assert-True (@($Payloads[-1].input | Where-Object { $_.type -eq 'function_call_output' }).Count -eq 5) 'Send all tool results before the next model request.'
     Assert-True ((New-FlintPayload $Session).parallel_tool_calls) 'Allow the model to propose multiple tool calls.'
 
-    # A file read in a batch runs in the main process while the batch's workers run.
-    $slowSearch = New-ParallelRead 'slow-a.txt'
+    # A file read and a search in a batch run in the main process while the batch's workers run.
+    $slowListing = New-ParallelRead 'slow-a'
     $read = New-TestFunctionCall read_file @{ path = 'fast.txt'; start_line = 1; start_column = 1; max_lines = 230; json_path = $null }
-    Set-ParallelReplies @($slowSearch, $read)
-    $null = Invoke-AgentTurn $Session 'Search and read.' 2
+    $search = New-TestFunctionCall search_text @{ path = 'fast.txt'; keyword = 'original'; start_line = 1; max_matches = 50 }
+    Set-ParallelReplies @($slowListing, $read, $search)
+    $null = Invoke-AgentTurn $Session 'List, read and search.' 2
     $outputs = Get-ParallelOutputs
     $finishedOrder = @(Get-TestEvents | Where-Object { $_.event -eq 'tool_finished' } | ForEach-Object { $_.data.call_id })
-    Assert-True ($outputs[$read.call_id].output -ceq 'original' -and $outputs[$slowSearch.call_id].status -eq 'ok' -and $finishedOrder[0] -ceq $read.call_id -and
-        -not (Test-Path -LiteralPath (Join-Path $TraceDirectory 'read_file-fast.txt.start.json'))) 'Read a file in the main process while a batch worker runs.'
+    Assert-True ($outputs[$read.call_id].output -ceq 'original' -and $outputs[$search.call_id].matches_returned -eq 1 -and $outputs[$slowListing.call_id].status -eq 'ok' -and
+        $finishedOrder[2] -ceq $slowListing.call_id -and -not (Test-Path -LiteralPath (Join-Path $TraceDirectory 'read_file-fast.txt.start.json')) -and
+        -not (Test-Path -LiteralPath (Join-Path $TraceDirectory 'search_text-fast.txt.start.json'))) 'Read and search a file in the main process while a batch worker runs.'
 
     $Session.MaxParallelTools = 2
     # With a limit of two, three slow reads need a second group.
-    $calls = @(1..3 | ForEach-Object { New-ParallelRead ('slow-' + $_ + '.txt') })
+    $calls = @(1..3 | ForEach-Object { New-ParallelRead ('slow-' + $_) })
     Set-ParallelReplies $calls
     $null = Invoke-AgentTurn $Session 'Read three files.' 2
     $timeline = @(foreach ($number in 1..3) {
-        $begin = Read-ParallelTrace ('search_text-slow-' + $number + '.txt') start
-        $end = Read-ParallelTrace ('search_text-slow-' + $number + '.txt') end
+        $begin = Read-ParallelTrace ('list_files-slow-' + $number) start
+        $end = Read-ParallelTrace ('list_files-slow-' + $number) end
         @{ ticks = $begin.ticks; delta = 1 }; @{ ticks = $end.ticks; delta = -1 }
     })
     $active = 0; $peak = 0
@@ -99,28 +102,28 @@ Set-Content -LiteralPath (Join-Path $traceDirectory ($traceName + '.end.json')) 
     Assert-True ($peak -eq 2 -and $active -eq 0) 'Respect the configured worker limit across multiple groups.'
 
     $Session.MaxToolCalls = 1
-    Set-ParallelReplies @((New-ParallelRead 'fast.txt'), (New-ParallelRead 'never-limit.txt'))
+    Set-ParallelReplies @((New-ParallelRead 'fast'), (New-ParallelRead 'never-limit'))
     Assert-Throws { Invoke-AgentTurn $Session 'Read within the limit.' 2 } '*Tool-call limit*'
     $outputs = Get-ParallelOutputs
-    Assert-True ($outputs.Count -eq 2 -and 'skipped' -in $outputs.Values.status -and -not (Test-Path -LiteralPath (Join-Path $TraceDirectory 'search_text-never-limit.txt.start.json'))) 'Keep the tool budget and pair skipped calls.'
+    Assert-True ($outputs.Count -eq 2 -and 'skipped' -in $outputs.Values.status -and -not (Test-Path -LiteralPath (Join-Path $TraceDirectory 'list_files-never-limit.start.json'))) 'Keep the tool budget and pair skipped calls.'
     $Session.MaxToolCalls = 40
     # Leave room for worker startup on a loaded machine; the hanging read still exceeds this budget.
     $Session.ToolTimeoutSec = 8
-    Set-ParallelReplies @((New-ParallelRead 'hang-timeout.txt'), (New-ParallelRead 'fast-timeout.txt'))
+    Set-ParallelReplies @((New-ParallelRead 'hang-timeout'), (New-ParallelRead 'fast-timeout'))
     $null = Invoke-AgentTurn $Session 'Read with independent timeouts.' 2
     $outputs = Get-ParallelOutputs
     Assert-True ('timeout' -in $outputs.Values.status -and 'ok' -in $outputs.Values.status) ('Let a successful sibling finish when another worker times out. Got: ' + ((@($outputs.Values) | ForEach-Object { [string]$_.status + '/' + [string]$_.duration_ms + 'ms' }) -join ', '))
-    $timedOut = Read-ParallelTrace 'search_text-hang-timeout.txt' start
+    $timedOut = Read-ParallelTrace 'list_files-hang-timeout' start
     Assert-True (-not (Get-Process -Id $timedOut.pid -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $timedOut.request_path)) 'Clean up the timed-out worker and request.'
 
     $Session.ToolTimeoutSec = 20
     $script:StopMode = 'stop'
     function Test-FlintStopKey {
         param($Session)
-        if ($script:StopMode -eq 'stop' -and (Test-Path -LiteralPath (Join-Path $script:TraceDirectory 'search_text-hang-stop.txt.start.json')) -and
+        if ($script:StopMode -eq 'stop' -and (Test-Path -LiteralPath (Join-Path $script:TraceDirectory 'list_files-hang-stop.start.json')) -and
             @($Session.History | Where-Object { $_.type -eq 'function_call_output' -and (ConvertFrom-Json $_.output).status -eq 'ok' }).Count -gt 0) { $Session.StopRequested = $true }
-        if ($script:StopMode -eq 'log' -and (Test-Path -LiteralPath (Join-Path $script:TraceDirectory 'search_text-hang-log.txt.start.json')) -and
-            (Test-Path -LiteralPath (Join-Path $script:TraceDirectory 'search_text-fast-log.txt.end.json'))) {
+        if ($script:StopMode -eq 'log' -and (Test-Path -LiteralPath (Join-Path $script:TraceDirectory 'list_files-hang-log.start.json')) -and
+            (Test-Path -LiteralPath (Join-Path $script:TraceDirectory 'list_files-fast-log.end.json'))) {
             $Session.TrajectoryPath = Join-Path $script:TestRoot 'missing\trajectory.jsonl'
             Write-FlintEvent $Session 'fixture_log_failure' @{} -BestEffort
         }
@@ -128,11 +131,11 @@ Set-Content -LiteralPath (Join-Path $traceDirectory ($traceName + '.end.json')) 
         if ($script:StopMode -eq 'read' -and @($Session.History | Where-Object { $_.type -eq 'function_call_output' }).Count -ge 1) { $Session.StopRequested = $true }
         return [bool]$Session.StopRequested
     }
-    Set-ParallelReplies @((New-ParallelRead 'fast-stop.txt'), (New-ParallelRead 'hang-stop.txt'), (New-ParallelRead 'never-stop.txt'))
+    Set-ParallelReplies @((New-ParallelRead 'fast-stop'), (New-ParallelRead 'hang-stop'), (New-ParallelRead 'never-stop'))
     $null = Invoke-AgentTurn $Session 'Read until stopped.' 2
     $outputs = Get-ParallelOutputs
     Assert-True ($outputs.Count -eq 3 -and 'ok' -in $outputs.Values.status -and 'stopped' -in $outputs.Values.status -and 'skipped' -in $outputs.Values.status) 'Preserve finished results, stop running reads and skip the next group.'
-    $stopped = Read-ParallelTrace 'search_text-hang-stop.txt' start
+    $stopped = Read-ParallelTrace 'list_files-hang-stop' start
     Assert-True (-not (Get-Process -Id $stopped.pid -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $stopped.request_path)) 'Stop every active worker on a user stop.'
     $saved = Read-FlintSession $Session.Id (Split-Path $Session.TrajectoryPath -Parent) $Session.Root
     Assert-True (@($saved.state.History | Where-Object { $_.type -eq 'function_call_output' }).Count -eq 3) 'Save paired parallel results for resume.'
@@ -159,9 +162,9 @@ Set-Content -LiteralPath (Join-Path $traceDirectory ($traceName + '.end.json')) 
     for ($index = 0; $index -lt $events.Count; $index++) { Assert-True ($events[$index].sequence -eq $index + 1) 'Serialize all log events in the main process.' }
     Assert-True ('tool_batch_started' -in $events.event -and 'tool_batch_finished' -in $events.event) 'Record batch boundaries without exposing worker state.'
     $script:StopMode = 'log'
-    Set-ParallelReplies @((New-ParallelRead 'fast-log.txt'), (New-ParallelRead 'hang-log.txt'), (New-TestFunctionCall write_file @{ path = 'must-not-write.txt'; content = 'unexpected' }))
+    Set-ParallelReplies @((New-ParallelRead 'fast-log'), (New-ParallelRead 'hang-log'), (New-TestFunctionCall write_file @{ path = 'must-not-write.txt'; content = 'unexpected' }))
     Assert-Throws { Invoke-AgentTurn $Session 'Stop on a log failure.' 2 } '*Trajectory*'
-    $hung = Read-ParallelTrace 'search_text-hang-log.txt' start
+    $hung = Read-ParallelTrace 'list_files-hang-log' start
     Assert-True ($Session.LogFailed -and -not (Get-Process -Id $hung.pid -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath (Join-Path $WorkRoot 'must-not-write.txt'))) 'Kill concurrent reads and block a following write after logging fails.'
     Write-Host 'All parallel tool tests passed.'
 } finally { Remove-TestFixture }

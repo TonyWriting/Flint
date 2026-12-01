@@ -31,6 +31,22 @@ try {
     Assert-True ($page.lines_returned -eq 6 -and -not $page.truncated -and $page.output.StartsWith('row-4995')) 'Read near the end of a large file.'
     $page = Invoke-TestTool read_file @{ path = 'large.log'; start_line = 6000 }
     Assert-True ($page.output -ceq '' -and -not $page.truncated) 'An offset beyond EOF returns an empty completed page.'
+    # A large file streams in blocks of 1000 lines; a page can start in one block and end in the next.
+    foreach ($start in @(999, 1000, 1001, 2000)) {
+        $page = Invoke-TestTool read_file @{ path = 'large.log'; start_line = $start; max_lines = 3 }
+        Assert-True ($page.output -ceq (($lines[($start - 1)..($start + 1)] -join "`n") + "`n") -and $page.next_line -eq $start + 3) ('Read a page across a block boundary at line ' + $start + '.')
+    }
+    $small = @(1..300 | ForEach-Object { 'line-{0:D3}' -f $_ })
+    Set-Content -LiteralPath (Join-Path $WorkRoot 'small.log') -Value ($small -join "`r`n") -Encoding UTF8 -NoNewline
+    $page = Invoke-TestTool read_file @{ path = 'small.log'; start_line = 299 }
+    Assert-True ($page.output -ceq "line-299`r`nline-300" -and -not $page.truncated -and $page.lines_returned -eq 2) 'Read the end of a small file exactly.'
+    $page = Invoke-TestTool read_file @{ path = 'small.log'; start_line = 150; start_column = 6; max_lines = 2 }
+    Assert-True ($page.output -ceq "150`r`nline-151`r`n" -and $page.next_line -eq 152) 'Start a deep page of a small file at a column.'
+    $page = Invoke-TestTool read_file @{ path = 'small.log'; start_line = 301 }
+    Assert-True ($page.status -eq 'ok' -and $page.output -ceq '' -and -not $page.truncated) 'A small file read past its last line returns an empty completed page.'
+    $lines[2500] = 'row' + [char]0
+    Set-Content -LiteralPath (Join-Path $WorkRoot 'binary-late.log') -Value $lines -Encoding UTF8
+    Assert-True ((Invoke-TestTool read_file @{ path = 'binary-late.log'; start_line = 4000 }).status -eq 'error') 'Reject binary data before the page of a large file.'
     Set-Content -LiteralPath (Join-Path $WorkRoot 'binary.txt') -Value ('a' + [char]0 + 'b') -Encoding UTF8 -NoNewline
     Assert-True ((Invoke-TestTool read_file @{ path = 'binary.txt' }).status -eq 'error') 'Reject binary data in text reads.'
     foreach ($arguments in @(

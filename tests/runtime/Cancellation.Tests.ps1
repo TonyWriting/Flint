@@ -57,7 +57,7 @@ function Invoke-AgentResponse {
     param($Session, $Payload)
     if ($During -eq 'Parallel') {
         return @{ status = 'completed'; output = @(foreach ($name in @('parallel-a.txt', 'parallel-b.txt', 'parallel-never.txt')) {
-            @{ type = 'function_call'; call_id = $name; name = 'search_text'; arguments = (ConvertTo-Json @{ path = $name; keyword = 'x'; start_line = 1; max_matches = 50 } -Compress) }
+            @{ type = 'function_call'; call_id = $name; name = 'list_files'; arguments = (ConvertTo-Json @{ path = $name; name_filter = '*'; offset = 0 } -Compress) }
         }) }
     }
     if ($During -eq 'Azure') {
@@ -73,8 +73,8 @@ function Invoke-AgentResponse {
         ) }
     }
     return @{ status = 'completed'; output = @(
-        @{ type = 'function_call'; call_id = 'call_1'; name = 'search_text'; arguments = '{"path":"file.txt","keyword":"x","start_line":1,"max_matches":50}' },
-        @{ type = 'function_call'; call_id = 'call_2'; name = 'search_text'; arguments = '{"path":"file.txt","keyword":"x","start_line":1,"max_matches":50}' }
+        @{ type = 'function_call'; call_id = 'call_1'; name = 'list_files'; arguments = '{"path":".","name_filter":"*","offset":0}' },
+        @{ type = 'function_call'; call_id = 'call_2'; name = 'list_files'; arguments = '{"path":".","name_filter":"*","offset":0}' }
     ) }
 }
 }

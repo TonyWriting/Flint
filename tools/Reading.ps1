@@ -36,10 +36,22 @@ function Read-FlintTextFile {
         start_line = $ToolArguments.start_line; start_column = $ToolArguments.start_column; max_lines = $ToolArguments.max_lines
     }
     $normalized = $entry.Length -gt 262144
+    # Lines before the page are only counted: a function call for each of them took most of the time of a deep page.
     if ($normalized) {
-        # Stream large files. Select-Object stops the upstream reader as soon as the page is full.
-        Get-Content -LiteralPath $Path -Encoding UTF8 -ReadCount 1 -ErrorAction Stop |
-            ForEach-Object { if (Add-FlintReadLine $state ([string]$_ + "`n")) { $true } } |
+        # Stream large files in blocks of lines. Select-Object stops the upstream reader as soon as the page is full.
+        Get-Content -LiteralPath $Path -Encoding UTF8 -ReadCount 1000 -ErrorAction Stop |
+            ForEach-Object {
+                $block = @($_)
+                if (($block -join "`n").Contains([string][char]0)) { throw 'Binary files are not supported.' }
+                $first = $state.start_line - 1 - $state.line
+                if ($first -lt 0) { $first = 0 }
+                if ($first -ge $block.Count) { $state.line += $block.Count; return }
+                $state.line += $first; $full = $false
+                for ($i = $first; $i -lt $block.Count; $i++) {
+                    if (Add-FlintReadLine $state ([string]$block[$i] + "`n")) { $full = $true; break }
+                }
+                if ($full) { $true }
+            } |
             Select-Object -First 1 | Out-Null
     } else {
         # A bounded raw read preserves exact line endings for ordinary source files and edits.
@@ -47,9 +59,14 @@ function Read-FlintTextFile {
         if ($null -eq $content) { $content = '' }
         if ($content.Contains([string][char]0)) { throw 'Binary files are not supported.' }
         if ($content.Length -gt 0) {
-            foreach ($line in ($content -split '(?<=\n)|(?<=\r)(?!\n)')) {
-                if ($line.Length -eq 0) { continue }
-                if (Add-FlintReadLine $state $line) { break }
+            # Only the last part can be empty, when the content ends with a line break.
+            $lines = @($content -split '(?<=\n)|(?<=\r)(?!\n)')
+            $first = $state.start_line - 1
+            if ($first -gt $lines.Count) { $first = $lines.Count }
+            $state.line = $first
+            for ($i = $first; $i -lt $lines.Count; $i++) {
+                if ($lines[$i].Length -eq 0) { continue }
+                if (Add-FlintReadLine $state $lines[$i]) { break }
             }
         }
     }
