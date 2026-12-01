@@ -20,25 +20,29 @@ function Complete-FlintToolResult {
 
 function Test-FlintInProcessTool {
     param([hashtable]$Session, [string]$Name, $ToolArguments)
-    # Reading a file of at most 256 KiB is short work: it is read whole, and the main process has the tool
-    # scripts loaded, so it skips the cost of starting a worker. A page limits output, not work: a deeper page
-    # of a larger file scans every line before it, and listings and searches cover a whole directory or file.
-    # Those stay in workers, which have a time budget and stop at once.
-    if ($Name -cne 'read_file') { return $false }
-    # A json_path read is short work too: a single cmdlet parses a file of at most 8 MiB, in about 20 ms for a 700 KB
-    # kubectl result, where starting a worker took 2 to 6 seconds. Even near 8 MiB it takes about 2 seconds.
-    if ($ToolArguments.json_path) { return $true }
-    try { $path = Resolve-FlintFileTarget $Session.Root $Name $ToolArguments $Session.ProtectedPaths -SessionId $Session.Id }
+    # Reading or searching one file of at most 8 MiB is short work, and the main process has the tool scripts loaded,
+    # so it skips the cost of starting a worker, 2 to 6 seconds on a slow machine. A json_path read parses the file
+    # with a single cmdlet, about 20 ms for a 700 KB kubectl result and about 2 seconds near 8 MiB. A page or a search
+    # reads lines in blocks and calls a function only for the lines it returns: about 0.1 s for a 1 MiB file, and
+    # about 1 second to search all of an 8 MiB file. Listings and larger files stay in workers, which have a time
+    # budget and stop at once.
+    if ($Name -cnotin @('read_file', 'search_text')) { return $false }
+    if ($Name -ceq 'read_file' -and $ToolArguments.json_path) { return $true }
+    # search_text resolves its path as a read, like Search-FlintText.
+    try { $path = Resolve-FlintFileTarget $Session.Root read_file $ToolArguments $Session.ProtectedPaths -SessionId $Session.Id }
     catch { return $true }
     $entry = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    return -not $entry -or $entry.PSIsContainer -or $entry.Length -le 262144
+    return -not $entry -or $entry.PSIsContainer -or $entry.Length -le 8388608
 }
 
 function Invoke-FlintInProcessTool {
     param([hashtable]$Session, [string]$Name, $ToolArguments)
-    # The stop key is checked between calls; a small read or a json_path read finishes first.
+    # The stop key is checked between calls; a read or search in the main process finishes first.
     $started = [datetime]::UtcNow
-    try { $result = Invoke-FlintFileTool $Session.Root $Name $ToolArguments $Session.ProtectedPaths -SessionId $Session.Id }
+    try {
+        if ($Name -ceq 'search_text') { $result = Search-FlintText $Session.Root $Session.Id $ToolArguments $Session.ProtectedPaths }
+        else { $result = Invoke-FlintFileTool $Session.Root $Name $ToolArguments $Session.ProtectedPaths -SessionId $Session.Id }
+    }
     catch { $result = @{ status = 'error'; exit_code = $null; output = $_.Exception.Message; retryable = $false; duration_ms = 0; failure = Get-FlintFailureDetails $Session $_ } }
     # Complete-FlintToolResult redacts the result and records this timing in the trajectory.
     $result.timing = [ordered]@{ in_process_ms = Get-FlintElapsedMs $started }

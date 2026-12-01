@@ -70,7 +70,7 @@ try {
 
     $saved = Save-FlintResult $Session '{"value":[{"name":"needle-result","password":"fixture-private-value"}]}'
     $hit = Invoke-TestTool search_text @{ path = $saved.result_path; keyword = 'needle-result' }
-    Assert-True ($hit.status -eq 'ok' -and $hit.matches_returned -eq 1) 'Search saved results through the same constrained worker.'
+    Assert-True ($hit.status -eq 'ok' -and $hit.matches_returned -eq 1) 'Search saved results.'
     $read = Invoke-TestTool read_file @{ path = $saved.result_path; start_line = $hit.matches[0].line; max_lines = 1 }
     Assert-True ($read.output.Contains('needle-result')) 'Use result search positions with the shared file reader.'
     $other = Save-FlintResult @{ Root = $Session.Root; Id = [guid]::NewGuid().ToString('N') } '{"other":"needle"}'
@@ -79,6 +79,23 @@ try {
     Write-FlintCheckpoint $Session
     $resumed = New-TestSession -Resume $Session.Id
     Assert-True ((Search-FlintText $resumed.Root $resumed.Id @{ path = $saved.result_path; keyword = 'needle'; start_line = 1; max_matches = 50 } @()).matches_returned -eq 1) 'Search saved results after resuming the same session.'
+
+    # Lines are searched in blocks of 1000; matches and cursors cross block boundaries.
+    $lines = @(1..2500 | ForEach-Object { 'line ' + $_ })
+    foreach ($number in @(999, 1000, 1001, 2000)) { $lines[$number - 1] = 'line ' + $number + ' Needle' }
+    Set-Content -LiteralPath $path -Value $lines -Encoding UTF8
+    $all = Invoke-TestTool search_text @{ path = $path; keyword = 'needle' }
+    Assert-True ((@($all.matches | ForEach-Object { $_.line }) -join ',') -ceq '999,1000,1001,2000' -and -not $all.truncated) 'Find matches on both sides of a block boundary.'
+    $from = Invoke-TestTool search_text @{ path = $path; keyword = 'needle'; start_line = 1001 }
+    Assert-True ((@($from.matches | ForEach-Object { $_.line }) -join ',') -ceq '1001,2000') 'Start a search inside a later block.'
+    $first = Invoke-TestTool search_text @{ path = $path; keyword = 'needle'; max_matches = 2 }
+    $rest = Invoke-TestTool search_text @{ path = $path; keyword = 'needle'; start_line = $first.next_line }
+    Assert-True ($first.truncated -and $first.next_line -eq 1001 -and (@($rest.matches | ForEach-Object { $_.line }) -join ',') -ceq '1001,2000') 'Continue from the next match after the match limit.'
+    $exact = Invoke-TestTool search_text @{ path = $path; keyword = 'needle'; start_line = 1001; max_matches = 2 }
+    Assert-True ($exact.matches_returned -eq 2 -and -not $exact.truncated -and $null -eq $exact.next_line) 'Report a complete search when only lines without a match follow the match limit.'
+    $lines[2400] = 'binary' + [char]0
+    Set-Content -LiteralPath $path -Value $lines -Encoding UTF8
+    Assert-True ((Invoke-TestTool search_text @{ path = $path; keyword = 'needle'; start_line = 2001 }).status -eq 'error') 'Reject binary data in a later block.'
 
     Set-Content -LiteralPath $path -Value 'needle test-api-key password=fixture-private-value' -Encoding UTF8 -NoNewline
     $hit = Invoke-TestTool search_text @{ path = $path; keyword = 'needle' }

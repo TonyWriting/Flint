@@ -271,6 +271,33 @@ still ordinary text
     Assert-True ($rendered.Contains('   7') -and $rendered.Contains('8 | retained') -and $rendered.Contains('Short')) 'Apply alignment and preserve short and extra table cells.'
     Assert-True ($rendered.Contains('Not | a table') -and $rendered.Contains('| Raw | Table |') -and $rendered.Contains('[link](https://example.com)') -and $rendered.Contains('    [literal](https://example.com)')) 'Require a delimiter row and preserve code block examples literally.'
 
+    # GitHub Markdown breaks a line inside a table cell with <br>. Each break starts a line of the cell, the widest line
+    # sets the column width, and code keeps the tag as written.
+    $script:Writes = @()
+    Write-FlintMarkdown @'
+| Profile | Weight |
+|---|---:|
+| **east**<br>`east.example.net` | 50 |
+| north<BR/>`a<br>b`<br /> | 5 |
+
+Before<br>after and `code<br>kept`
+'@ $Session
+    $h = [string][char]0x2500; $v = [string][char]0x2502
+    $expected = @(
+        ([string][char]0x250c + $h * 18 + [char]0x252c + $h * 8 + [char]0x2510),
+        ($v + ' Profile' + ' ' * 10 + $v + ' Weight ' + $v),
+        ([string][char]0x251c + $h * 18 + [char]0x253c + $h * 8 + [char]0x2524),
+        ($v + ' east' + ' ' * 13 + $v + '     50 ' + $v),
+        ($v + ' east.example.net ' + $v + ' ' * 8 + $v),
+        ($v + ' north' + ' ' * 12 + $v + '      5 ' + $v),
+        ($v + ' a<br>b' + ' ' * 11 + $v + ' ' * 8 + $v),
+        ($v + ' ' * 18 + $v + ' ' * 8 + $v),
+        ([string][char]0x2514 + $h * 18 + [char]0x2534 + $h * 8 + [char]0x2518),
+        '', 'Before', 'after and code<br>kept'
+    ) -join "`n"
+    $rendered = (Get-UiText).TrimEnd("`n")
+    Assert-True ($rendered -ceq $expected) ("Render <br> in a table cell and in text as a line break, and keep it in code. Got:`n" + $rendered)
+
     foreach ($terminalWidth in @(24, 12)) {
         $script:TerminalWidth = $terminalWidth; $script:Writes = @()
         Write-FlintMarkdown $table $Session
