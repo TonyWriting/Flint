@@ -77,20 +77,23 @@ try {
     Assert-True ((Invoke-WidgetCommand $patch).status -eq 'ok' -and $Executions -eq ($count + 1)) 'Run a change after exact approval.'
     $script:Consent = 'n'
 
-    # Plugins that define the same program share it: each adds its rules, variables and sign-in prompt.
+    # Plugins that define the same program share it: each adds its rules, variables and sign-in prompt. A program named
+    # keys must not hide the Keys property of the table that holds the programs.
     $shared = Join-Path $TestRoot 'shared-plugins'
     $null = New-TestPlugin (Join-Path $shared 'example')
-    $second = New-TestPlugin (Join-Path $shared 'second') -Name 'second' -Manifest @{ commands = @('permissions/kubectl.json', 'permissions/helm.json') }
+    $second = New-TestPlugin (Join-Path $shared 'second') -Name 'second' -Manifest @{ commands = @('permissions/kubectl.json', 'permissions/keys.json') }
     Set-Content -LiteralPath (Join-Path $second 'permissions\kubectl.json') -Encoding UTF8 -Value '{"version":1,"executor":"kubectl","environment":["KUBECONFIG"],"sign_in_prompt":"(?i)enter the code \\S+","rules":[{"command":["get","gadgets.example.io"],"read_only":true,"options":{}}]}'
-    Set-Content -LiteralPath (Join-Path $second 'permissions\helm.json') -Encoding UTF8 -Value '{"version":1,"executor":"helm","rules":[]}'
+    Set-Content -LiteralPath (Join-Path $second 'permissions\keys.json') -Encoding UTF8 -Value '{"version":1,"executor":"keys","rules":[]}'
     Push-Location -LiteralPath $WorkRoot
     try { $both = New-AgentSession -ConfigFile (Join-Path $TestRoot 'flint.ini') -PluginDirectory $shared } finally { Pop-Location }
     Assert-True ((@($both.Commands.kubectl.sources) -join ',') -ceq 'plugin:example,plugin:second' -and @($both.Commands.kubectl.rules).Count -eq 3 -and
         (@($both.Commands.kubectl.environment) -join ',') -ceq 'KUBECONFIG') 'Share a program that two plugins define.'
-    Assert-True ((@(Get-FlintSignInPrompts $both kubectl) -join '|') -ceq '(?i)enter the code \S+' -and @(Get-FlintSignInPrompts $both helm).Count -eq 0) 'Watch for the sign-in prompts the plugins name.'
+    Assert-True ((@(Get-FlintSignInPrompts $both kubectl) -join '|') -ceq '(?i)enter the code \S+' -and @(Get-FlintSignInPrompts $both keys).Count -eq 0) 'Watch for the sign-in prompts the plugins name.'
     $runTool = @($both.Tools | Where-Object { $_.name -ceq 'run_command' })[0]
-    Assert-True ((@($runTool.parameters.properties.executor.enum) -join ',') -ceq 'helm,kubectl' -and $both.Approvals.ContainsKey('helm') -and
-        $both.Instructions.Contains('  Commands: kubectl, helm')) 'Offer every program the plugins define.'
+    Assert-True ((@($runTool.parameters.properties.executor.enum) -join ',') -ceq 'keys,kubectl' -and $both.Approvals.ContainsKey('keys') -and
+        $both.Instructions.Contains('  Commands: kubectl, keys') -and (Format-FlintSessionCommands $both) -ceq 'keys from plugin second; kubectl from plugin example, plugin second') 'Offer every program the plugins define.'
+    $keysCall = @{ name = 'run_command'; arguments = ConvertTo-Json -Compress @{ executor = 'keys'; arguments = @('list'); purpose = 'List the keys.' } }
+    Assert-True ($null -eq (Get-FlintParallelCall $both $keysCall) -and (ConvertTo-FlintToolArguments run_command $keysCall.arguments @($both.Commands.PSBase.Keys)).executor -ceq 'keys') 'Accept a program named keys.'
     # The worker gets the sign-in prompt and whether the call is read-only, outside the approval signature.
     $parsed = @{ executor = 'kubectl'; arguments = @('get', 'gadgets.example.io') }
     $invocation = New-FlintCommandInvocation $both $parsed

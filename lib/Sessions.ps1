@@ -43,7 +43,8 @@ function New-AgentSession {
     if (-not $PluginDirectory) { $PluginDirectory = Get-FlintPluginDirectory }
     $plugins = Read-FlintPlugins $PluginDirectory
     $commands = Get-FlintCommands (Get-FlintCoreCommandDirectory) @($plugins.loaded)
-    $executors = @($commands.Keys | Sort-Object)
+    # A program named keys would hide the Keys property of the table; PSBase reaches the table itself.
+    $executors = @($commands.PSBase.Keys | Sort-Object)
     $approvals = @{ azure = @(); files = @() }
     foreach ($executor in $executors) { $approvals[$executor] = @() }
     if (-not $TrajectoryDirectory) { $TrajectoryDirectory = Join-Path $root.FullName '.flint\trajectories' }

@@ -42,7 +42,7 @@ function Show-FlintSession {
 function Format-FlintSessionCommands {
     param([hashtable]$Session)
     # Each program names where its definition comes from: Flint itself, or the plugins that define it.
-    $parts = @(foreach ($executor in @($Session.Commands.Keys | Sort-Object)) {
+    $parts = @(foreach ($executor in @($Session.Commands.PSBase.Keys | Sort-Object)) {
         $sources = @(@($Session.Commands[$executor].sources) | ForEach-Object { $_ -replace '^plugin:', 'plugin ' })
         $executor + ' from ' + ($sources -join ', ')
     })

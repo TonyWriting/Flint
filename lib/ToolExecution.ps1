@@ -84,7 +84,7 @@ function Invoke-AgentTool {
     $parsed = $null
     Write-FlintEvent $Session 'tool_started' @{ call_id = $CallId; name = $Name; arguments = $Arguments }
     try {
-        $parsed = ConvertTo-FlintToolArguments $Name $Arguments @($Session.Commands.Keys)
+        $parsed = ConvertTo-FlintToolArguments $Name $Arguments @($Session.Commands.PSBase.Keys)
         if (Test-FlintUnsafeArguments $Session $Arguments) {
             throw 'Tool arguments contain one of Flint''s own credentials or terminal control characters. No action was taken.'
         }
