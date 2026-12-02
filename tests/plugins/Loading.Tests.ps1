@@ -33,19 +33,22 @@ try {
     $errors = @($Session.PluginErrors | ForEach-Object { $_.name }) -join ','
     Assert-True ($errors -ceq 'broken,renamed') ('Report invalid and misnamed plugins without loading them: ' + $errors)
     Assert-True ((@($Session.PluginErrors | Where-Object { $_.name -ceq 'renamed' })[0].message) -like "*must match the plugin name 'other'*") 'Explain a directory and manifest name mismatch.'
-    Assert-True ((@($Session.CommandRules.kubectl | Where-Object { $_.source -ceq 'plugin:example' })).Count -eq 2) 'Merge plugin rules with the installation rules.'
-    Assert-True ((@($Session.GuardedPatchResources) -join ',') -ceq 'widgets,widgets.example.io') 'Collect guarded resources from loaded plugins only.'
-    Assert-True ((ConvertTo-Json -InputObject $Session.Tools -Depth 16 -Compress) -ceq $baseTools -and $Session.Tools.Count -eq 8) 'Plugins never change tool definitions.'
+    # A plugin that defines kubectl replaces Flint's own definition, rules and all.
+    Assert-True ((@($Session.Commands.kubectl.sources) -join ',') -ceq 'plugin:example' -and @($Session.Commands.kubectl.rules).Count -eq 2 -and
+        @($Session.Commands.kubectl.rules | Where-Object { $_.source -ceq 'plugin:example' }).Count -eq 2) 'Replace Flint''s definition of a program with the plugin''s.'
+    Assert-True ((ConvertTo-Json -InputObject $Session.Tools -Depth 16 -Compress) -ceq $baseTools -and $Session.Tools.Count -eq 8) 'Keep the tool definitions when a plugin replaces a program.'
     Assert-True ($Session.Instructions.StartsWith($baseInstructions) -and $Session.Instructions.Contains('Installed plugins:') -and
-        $Session.Instructions.Contains('- example 1.0.0: Fictional widgets') -and $Session.Instructions.Contains('  Guide: ' + $Session.Plugins[0].guide)) 'Describe installed plugins after the fixed instructions.'
+        $Session.Instructions.Contains('- example 1.0.0: Fictional widgets') -and $Session.Instructions.Contains('  Guide: ' + $Session.Plugins[0].guide) -and
+        $Session.Instructions.Contains('  Commands: kubectl')) 'Describe installed plugins and their programs after the fixed instructions.'
     Assert-True ($Session.Instructions.Contains('read its entire guide with read_file, continuing from next_line until it is not truncated')) 'Ask for the whole guide, whatever its length.'
     $events = @(Get-TestEvents)
     $start = @($events | Where-Object { $_.event -eq 'session_started' })[0]
-    Assert-True ($start.data.plugins[0].name -ceq 'example' -and $start.data.plugins[0].rules -eq 2 -and @($start.data.plugin_errors).Count -eq 2) 'Record the plugin set in the trajectory.'
+    Assert-True ($start.data.plugins[0].name -ceq 'example' -and $start.data.plugins[0].commands[0].executor -ceq 'kubectl' -and $start.data.plugins[0].commands[0].rules -eq 2 -and
+        $start.data.commands[0].executor -ceq 'kubectl' -and (@($start.data.commands[0].sources) -join ',') -ceq 'plugin:example' -and @($start.data.plugin_errors).Count -eq 2) 'Record the plugins and their programs in the trajectory.'
     $banner = (Show-FlintSession $Session 6>&1 | Out-String)
     Assert-True ($banner.Contains('Plugins: example 1.0.0') -and $banner.Contains("Plugin 'broken' was not loaded")) 'Show loaded and skipped plugins at startup.'
     $details = (Show-FlintSession $Session -Details 6>&1 | Out-String)
-    Assert-True ($details.Contains('Plugin example 1.0.0: 2 reviewed reads, 2 guarded resources') -and $details.Contains('guide refers to')) 'Show plugin details and errors in /status.'
+    Assert-True ($details.Contains('Plugin example 1.0.0: commands kubectl (2 read-only rules)') -and $details.Contains('Commands: kubectl from plugin example') -and $details.Contains('guide refers to')) 'Show plugin details, programs and errors in /status.'
 
     $read = @('get', 'widgets.example.io', '--context', 'cluster', '--namespace', 'team', '--output', 'json')
     Assert-True ((Invoke-WidgetCommand $read).status -eq 'ok' -and $Prompts -eq 0) 'Plugin rules authorize reviewed reads automatically.'
@@ -54,12 +57,9 @@ try {
     $call = @{ name = 'run_command'; arguments = ConvertTo-Json -Compress @{ executor = 'kubectl'; arguments = $read; purpose = 'Inspect the scoped widget.' } }
     $plan = Get-FlintParallelCall $Session $call
     Assert-True ($null -ne $plan -and $plan.rule_source -ceq 'plugin:example') 'Plugin reads join the parallel scheduler.'
-    $mixed = @('get', 'widgets.example.io,pods', '--context', 'cluster', '--namespace', 'team', '--output', 'json')
-    Assert-True ((Invoke-WidgetCommand $mixed).status -eq 'ok' -and $Prompts -eq 0) 'Read plugin and standard kinds together when each kind matches a rule.'
-    $events = @(Get-TestEvents)
-    Assert-True (@($events | Where-Object { $_.event -eq 'command_permission' -and $_.data.rule_source -ceq 'plugin:example,core' }).Count -eq 1) 'Attribute a combined read to every rule set it used.'
-    $pairs = @('get', 'widgets.example.io/a', 'widgets.example.io/b', '--context', 'cluster', '--namespace', 'team')
-    Assert-True ((Invoke-WidgetCommand $pairs).status -eq 'denied' -and $Prompts -eq 1) 'TYPE/NAME pairs of one kind count against that rule name limit.'
+    # Flint's own kubectl reads no longer apply: the plugin decides which calls run without approval.
+    $pods = @('get', 'pods', '--context', 'cluster', '--namespace', 'team')
+    Assert-True ((Invoke-WidgetCommand $pods).status -eq 'denied' -and $Prompts -eq 1) 'Ask about a call that only Flint''s replaced definition allowed.'
     $script:Prompts = 0
     $count = $Executions
     foreach ($tokens in @(
@@ -69,38 +69,38 @@ try {
     )) { Assert-True ((Invoke-WidgetCommand $tokens).status -eq 'denied') 'Unreviewed shapes still need approval.' }
     Assert-True ($Executions -eq $count) 'Denied reads never execute.'
 
-    $patch = '[{"op":"test","path":"/metadata/resourceVersion","value":"15"},{"op":"replace","path":"/spec/replicas","value":6}]'
-    $valid = @('patch', 'widgets', 'demo', '--context', 'cluster', '--namespace', 'team', '--type=json', '--patch', $patch)
+    # A change needs approval like any call outside the rules.
+    $patch = @('patch', 'widgets', 'demo', '--context', 'cluster', '--namespace', 'team', '--type=merge', '--patch', '{"spec":{}}')
     $promptsBefore = $Prompts
-    foreach ($tokens in @(
-        @('patch', 'widgets.example.io', 'demo', '--context', 'cluster', '--namespace', 'team', '--type=json', '--patch', '[{"op":"replace","path":"/spec/replicas","value":6}]'),
-        @('patch', 'widgets', 'demo', '--context', 'cluster', '--namespace', 'team', '--type=merge', '--patch', '{"spec":{}}'),
-        @('patch', 'widgets', 'demo', '--context', 'cluster', '--namespace', 'team', '--type=json', '--patch', '[{"op":"test","path":"/metadata/resourceVersion","value":"15"},{"op":"replace","path":"/status/ready","value":true}]'),
-        @('patch', 'widgets/demo', '--context', 'cluster', '--namespace', 'team', '--type=json', '--patch', $patch),
-        ($valid + @('--server', 'https://other.invalid'))
-    )) {
-        $result = Invoke-WidgetCommand $tokens
-        Assert-True ($result.status -eq 'error' -and $result.output -like '*') 'Reject guarded patches without the reviewed shape before approval.'
-    }
-    Assert-True ($Prompts -eq $promptsBefore -and $Executions -eq $count) 'Invalid guarded patches never prompt or execute.'
-    Assert-True ((Invoke-WidgetCommand $valid).status -eq 'denied' -and $Prompts -eq ($promptsBefore + 1)) 'A valid guarded patch still needs approval.'
+    Assert-True ((Invoke-WidgetCommand $patch).status -eq 'denied' -and $Prompts -eq ($promptsBefore + 1) -and $Executions -eq $count) 'A change needs approval.'
     $script:Consent = 'y'
-    Assert-True ((Invoke-WidgetCommand $valid).status -eq 'ok' -and $Executions -eq ($count + 1)) 'Execute the guarded patch after exact approval.'
+    Assert-True ((Invoke-WidgetCommand $patch).status -eq 'ok' -and $Executions -eq ($count + 1)) 'Run a change after exact approval.'
     $script:Consent = 'n'
-    $merge = @('patch', 'deployments', 'demo', '--context', 'cluster', '--namespace', 'team', '--type=merge', '--patch', '{"spec":{"replicas":2}}')
-    Assert-True ((Invoke-WidgetCommand $merge).status -eq 'denied') 'Resources that no plugin guards keep the normal approval path.'
 
-    # The worker re-checks the guarded shape from its request, independently of the main process.
-    $invalid = @('patch', 'widgets', 'demo', '--context', 'cluster', '--namespace', 'team', '--type=merge', '--patch', '{}')
-    $parsed = @{ executor = 'kubectl'; arguments = $invalid }
-    $invocation = @{ executor = 'kubectl'; arguments = $invalid; working_directory = $WorkRoot }
-    Assert-Throws { Invoke-FlintCommand $WorkRoot $parsed $invocation 5 -GuardedResources @('widgets') } '*--type=json for guarded patches*'
-    $worker = New-FlintWorkerRequest $Session run_command $parsed -TimeoutSec 5 -CommandInvocation $invocation
+    # Plugins that define the same program share it: each adds its rules, variables and sign-in prompt.
+    $shared = Join-Path $TestRoot 'shared-plugins'
+    $null = New-TestPlugin (Join-Path $shared 'example')
+    $second = New-TestPlugin (Join-Path $shared 'second') -Name 'second' -Manifest @{ commands = @('permissions/kubectl.json', 'permissions/helm.json') }
+    Set-Content -LiteralPath (Join-Path $second 'permissions\kubectl.json') -Encoding UTF8 -Value '{"version":1,"executor":"kubectl","environment":["KUBECONFIG"],"sign_in_prompt":"(?i)enter the code \\S+","rules":[{"command":["get","gadgets.example.io"],"read_only":true,"options":{}}]}'
+    Set-Content -LiteralPath (Join-Path $second 'permissions\helm.json') -Encoding UTF8 -Value '{"version":1,"executor":"helm","rules":[]}'
+    Push-Location -LiteralPath $WorkRoot
+    try { $both = New-AgentSession -ConfigFile (Join-Path $TestRoot 'flint.ini') -PluginDirectory $shared } finally { Pop-Location }
+    Assert-True ((@($both.Commands.kubectl.sources) -join ',') -ceq 'plugin:example,plugin:second' -and @($both.Commands.kubectl.rules).Count -eq 3 -and
+        (@($both.Commands.kubectl.environment) -join ',') -ceq 'KUBECONFIG') 'Share a program that two plugins define.'
+    Assert-True ((Get-FlintSignInPattern $both kubectl) -ceq '(?:(?i)enter the code \S+)' -and (Get-FlintSignInPattern $both helm) -ceq '') 'Watch for the sign-in prompts the plugins name.'
+    $runTool = @($both.Tools | Where-Object { $_.name -ceq 'run_command' })[0]
+    Assert-True ((@($runTool.parameters.properties.executor.enum) -join ',') -ceq 'helm,kubectl' -and $both.Approvals.ContainsKey('helm') -and
+        $both.Instructions.Contains('  Commands: kubectl, helm')) 'Offer every program the plugins define.'
+    # The worker gets the sign-in prompt and whether the call is read-only, outside the approval signature.
+    $parsed = @{ executor = 'kubectl'; arguments = @('get', 'gadgets.example.io') }
+    $invocation = New-FlintCommandInvocation $both $parsed
+    $worker = New-FlintWorkerRequest $both run_command $parsed -TimeoutSec 5 -CommandInvocation $invocation -ReadOnly
     try {
         $request = ConvertFrom-Json (Get-Content -LiteralPath $worker.request_path -Raw -Encoding UTF8)
-        Assert-True ((@($request.guarded_patch_resources) -join ',') -ceq 'widgets,widgets.example.io') 'Send the session guarded resources to the worker.'
-        Assert-True ($null -eq $request.command_invocation.guarded_patch_resources) 'Keep guarded resources out of the approval signature.'
+        Assert-True ($request.sign_in_prompt -ceq '(?:(?i)enter the code \S+)' -and $request.read_only -and $null -eq $request.command_invocation.sign_in_prompt -and
+            @($request.command_invocation.environment.PSObject.Properties.Name) -contains 'KUBECONFIG') 'Send the sign-in prompt and the read-only flag to the worker, outside the approval signature.'
     } finally { Remove-FlintWorkerRequest $worker }
+    Assert-True (@(Get-AgentTools).name -notcontains 'run_command' -and @(Get-AgentTools -Executors @('kubectl')).name -contains 'run_command') 'Offer run_command only when a program is defined.'
 
     $guide = Invoke-FlintFileTool $Session.Root read_file @{ path = $Session.Plugins[0].guide; start_line = 1; start_column = 1; max_lines = 50 } $Session.ProtectedPaths -SessionId $Session.Id
     Assert-True ($guide.status -eq 'ok' -and $guide.output.Contains('reconciled by the example controller')) 'The model can read the plugin guide named in its instructions.'

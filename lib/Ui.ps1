@@ -21,11 +21,12 @@ function Show-FlintSession {
         ('Context: about {0:N0} of {1:N0} input tokens ({2:N0}-token window, {3:N0} reserved for the answer); omitted tool outputs: {4}' -f $Session.EstimatedTokens, ($Session.ContextWindow - $Session.MaxOutputTokens), $Session.ContextWindow, $Session.MaxOutputTokens, $Session.OmittedOutputs.Count),
         ('Last API input tokens: ' + $lastInput), ('Model calls: ' + $Session.ModelCalls),
         ('Tool concurrency: ' + $Session.MaxParallelTools),
+        ('Commands: ' + (Format-FlintSessionCommands $Session)),
         ('Session tokens: in {0}, out {1}, cached {2}' -f $Session.InputTokens, $Session.OutputTokens, $Session.CachedTokens),
         ('Trajectory: ' + $Session.TrajectoryPath)
     )) { Write-FlintColoredText (Protect-FlintText $Session $line) $Session }
     foreach ($plugin in @($Session.Plugins | Where-Object { $_ })) {
-        $line = 'Plugin ' + $plugin.name + ' ' + $plugin.version + ': ' + @($plugin.rules).Count + ' reviewed reads, ' + @($plugin.guarded).Count + ' guarded resources'
+        $line = 'Plugin ' + $plugin.name + ' ' + $plugin.version + ': commands ' + (Format-FlintCommandList $plugin.commands)
         if ($plugin.source) {
             $line += '; source ' + $plugin.source.source
             if ($plugin.source.commit) { $line += ' at ' + $plugin.source.commit }
@@ -36,6 +37,17 @@ function Show-FlintSession {
     foreach ($failure in @($Session.PluginErrors | Where-Object { $_ })) {
         Write-Host (Protect-FlintText $Session ("Plugin '" + $failure.name + "' was not loaded: " + $failure.message)) -ForegroundColor Yellow
     }
+}
+
+function Format-FlintSessionCommands {
+    param([hashtable]$Session)
+    # Each program names where its definition comes from: Flint itself, or the plugins that define it.
+    $parts = @(foreach ($executor in @($Session.Commands.Keys | Sort-Object)) {
+        $sources = @(@($Session.Commands[$executor].sources) | ForEach-Object { $_ -replace '^plugin:', 'plugin ' })
+        $executor + ' from ' + ($sources -join ', ')
+    })
+    if ($parts.Count -eq 0) { return 'none' }
+    return $parts -join '; '
 }
 
 function Show-FlintHelp {

@@ -16,9 +16,9 @@
 
 ## 设计原则
 
-- **轻量**：Flint 本身只需要系统自带的 Windows PowerShell 5.1，可以在 ConstrainedLanguage 下运行；Azure 和 Kubernetes 工具复用设备上已有的 Azure CLI 或 Azure PowerShell，以及 kubectl。
+- **轻量**：Flint 本身只需要系统自带的 Windows PowerShell 5.1，可以在 ConstrainedLanguage 下运行；Azure 工具复用设备上已有的 Azure CLI 或 Azure PowerShell，插件提供的程序（例如 kubectl）直接使用设备上安装的版本。
 - **安全**：只读操作按规则自动执行，其余调用都先经过你批准，工作目录内的文件写入除外。是否需要批准只看实际调用，凭据在显示、记录和发给模型前脱敏。
-- **可插拔**：内核提供通用机制，团队通过插件补充只读规则、受保护资源和操作指南。插件只包含数据，只能放宽只读查询，不能放行修改。
+- **可插拔**：内核提供通用机制，团队通过插件补充程序（例如 kubectl）和操作指南。插件只包含数据：插件写明 Flint 可以运行哪些程序、其中哪些调用无需审批，所以它的规则和任何自动化一样需要审查。
 - **可验证**：每个会话都记录完整轨迹，可以回看，也可以恢复。修改结果不确定时明确标出，并要求先核实实际状态再继续。
 
 ## 快速开始
@@ -27,7 +27,7 @@
 
 - Windows PowerShell 5.1，即系统自带的 `powershell.exe`。Flint 只支持这个版本。
 - 使用 Azure 工具时：Azure CLI，或 Azure PowerShell 的 `Az.Accounts` 模块。Flint 启动时复用它们已有的登录，需要时在终端中登录一次。
-- 使用 Kubernetes 工具时：PATH 中有 `kubectl`，并已配置好 kubeconfig。
+- 使用插件提供的程序（例如 kubectl）时：PATH 中有这个程序，并已配置好它自己的配置，例如 kubeconfig。
 
 ```powershell
 git clone --depth 1 https://github.com/TonyWriting/Flint.git
@@ -70,7 +70,7 @@ powershell.exe -NoProfile -File .\agent.ps1 -Prompt 'Summarize the logs in this 
 # Choose a session saved in this working directory and resume it.
 powershell.exe -NoProfile -File .\agent.ps1 -Resume
 
-# Use only file and Kubernetes tools, without Azure sign-in.
+# Skip Azure sign-in and use only file tools and programs from plugins.
 powershell.exe -NoProfile -File .\agent.ps1 -NoAzure
 ```
 
@@ -94,16 +94,16 @@ powershell.exe -NoProfile -File .\agent.ps1 -NoAzure
 | `write_file` | 新建或覆盖文本文件 |
 | `edit_file` | 替换文件中唯一匹配的一段文本 |
 | `create_directory` | 创建目录 |
-| `run_command` | 执行 `kubectl` 命令；目前只支持 kubectl，不运行其他程序或 shell 命令 |
+| `run_command` | 运行已安装插件提供的程序，例如 kubectl；不运行 shell 命令 |
 | `azure_request` | 调用 Azure Resource Manager REST API |
 
-读取类操作自动执行：文件读取与搜索、Azure GET、符合规则的 Resource Graph 查询，以及匹配已审核只读规则的 kubectl 命令。工作目录内的文件写入直接执行；其他修改，包括工作目录外的写入、其余的 kubectl 命令和 Azure 请求，都先展示完整内容，由你回答 `y/n`。凭据文件和 Flint 自身的代码受保护，模型无法改写。
+读取类操作自动执行：文件读取与搜索、Azure GET、符合规则的 Resource Graph 查询，以及匹配插件只读规则的程序调用。工作目录内的文件写入直接执行；其他修改，包括工作目录外的写入、其余的程序调用和 Azure 请求，都先展示完整内容，由你回答 `y/n`。凭据文件和 Flint 自身的代码受保护，模型无法改写。
 
 ## 文档
 
 - [配置](docs/zh/Setup.md)：`flint.ini` 的格式，团队配置文件夹与 `-Setup`。
-- [插件](docs/zh/Plugins.md)：为特定平台补充只读规则、受保护资源和操作指南。
-- [工具与权限](docs/zh/ToolPermissions.md)：自动执行与审批、kubectl、Azure 登录、受保护的路径。
+- [插件](docs/zh/Plugins.md)：为特定平台补充程序和操作指南。
+- [工具与权限](docs/zh/ToolPermissions.md)：自动执行与审批、程序、Azure 登录、受保护的路径。
 - [会话](docs/zh/Sessions.md)：中止与继续、上下文预算、并行执行、轨迹和命令行参数。
 - [开发](docs/zh/Development.md)：代码布局和测试。
 - [文档写作](docs/zh/Documentation.md)：文档写什么，哪些交给代码注释和运行时提示。

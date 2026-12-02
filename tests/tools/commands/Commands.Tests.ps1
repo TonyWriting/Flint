@@ -175,30 +175,9 @@ class Recorder {
     Assert-True ($result.status -eq 'ok' -and $result.verification_required -and -not $result.outcome_unknown) 'Require state verification after a successful scoped mutation.'
     $actual = ConvertFrom-Json -InputObject $result.output
     Assert-True ($actual[-1] -ceq $patch) 'Pass the reviewed JSON patch to the native process without shell interpolation.'
-    # Every verb that changes cluster state names its cluster, and namespaced changes their namespace.
-    foreach ($change in @(
-        @('set', 'image', 'deployment/web', 'web=nginx:1.27'), @('autoscale', 'deployment', 'web', '--max', '5'),
-        @('expose', 'deployment', 'web', '--port', '80'), @('run', 'probe', '--image', 'busybox'),
-        @('debug', 'web-0', '--image', 'busybox'), @('auth', 'reconcile', '--filename', 'rbac.yaml'),
-        @('taint', 'nodes', 'node-1', 'dedicated=ops:NoSchedule'), @('cordon', 'node-1'), @('uncordon', 'node-1'),
-        @('drain', 'node-1', '--ignore-daemonsets'), @('certificate', 'approve', 'csr-1')
-    )) {
-        Assert-True (Test-FlintKubectlMutation $change) ('Treat kubectl ' + $change[0] + ' as a change.')
-        Assert-Throws { Assert-FlintKubectlMutation $change } '*explicit --context*'
-        $scoped = @($change) + @('--context', 'cc-test')
-        if ($change[0] -cin @('taint', 'cordon', 'uncordon', 'drain', 'certificate')) { Assert-FlintKubectlMutation $scoped }
-        else { Assert-Throws { Assert-FlintKubectlMutation $scoped } '*explicit --namespace*' }
-    }
-    foreach ($read in @(@('rollout', 'status', 'deployment/web'), @('auth', 'can-i', 'get', 'pods'), @('auth', 'whoami'))) {
-        Assert-True (-not (Test-FlintKubectlMutation $read)) ('Keep kubectl ' + $read[0] + ' ' + $read[1] + ' a read.')
-    }
-    Assert-True (Test-FlintKubectlMutation @('auth', '--request-timeout=30s', 'reconcile', '--filename', 'rbac.yaml')) 'Treat an auth call whose subcommand follows options as a change.'
-    Assert-Throws { Assert-FlintKubectlMutation @('run', 'probe', '--image', 'busybox', '--', 'echo', '--context', 'cc-test', '--namespace', 'team') } '*explicit --context*'
-    Assert-Throws { Assert-FlintKubectlMutation @('run', 'probe', '--image', 'busybox', '--context', 'cc-test', '--', 'echo', '--namespace', 'team') } '*explicit --namespace*'
-    Assert-FlintKubectlMutation @('taint', '--all', 'nodes', 'dedicated=ops:NoSchedule', '--context', 'cc-test')
-    foreach ($verb in @('run', 'debug')) {
-        Assert-Throws { Assert-FlintKubectlMutation @($verb, 'node', '--image', 'busybox', '--context', 'cc-test') } '*explicit --namespace*'
-    }
+    # A read that a rule allows changes nothing, so it needs no verification.
+    $listed = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('get', 'pods', '--context', 'cc-test', '--namespace', 'team') }
+    Assert-True ($listed.status -eq 'ok' -and -not $listed.verification_required) ('Run a read-only rule without asking for verification. ' + $listed.output)
     $result = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('cordon', 'node-1', '--context', 'cc-test') }
     Assert-True ($result.status -eq 'ok' -and $result.verification_required -and -not $result.outcome_unknown) ('Require state verification after a node change. ' + $result.output)
     # A credential plugin waiting for a device-code sign-in stops at the prompt instead of running into the timeout.
@@ -207,11 +186,11 @@ class Recorder {
     function Get-TestSignIns { return @(Get-Content -LiteralPath $Session.TrajectoryPath -Encoding UTF8 | ForEach-Object { ConvertFrom-Json -InputObject $_ } | Where-Object { $_.event -eq 'command_sign_in' }) }
     $read = @('get', 'pods', '--context', 'signin-cluster', '--namespace', 'team')
     $prompted = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = $read }
-    Assert-True ($prompted.status -eq 'sign_in_required' -and $prompted.duration_ms -lt 15000 -and $prompted.output.Contains('not a network or cluster failure')) ('Stop at a sign-in prompt and explain it without a terminal. ' + $prompted.output)
+    Assert-True ($prompted.status -eq 'sign_in_required' -and $prompted.duration_ms -lt 15000 -and $prompted.output.Contains('not a network or service failure')) ('Stop at a sign-in prompt and explain it without a terminal. ' + $prompted.output)
     Assert-True (@(Get-TestSignIns).Count -eq 1 -and -not @(Get-TestSignIns)[0].data.finished -and -not (Test-Path -LiteralPath $marker)) 'Never sign in without an answer from the user.'
     # The approval file stands for the user completing the sign-in in a browser.
     $script:SignInAnswers = 0; $script:SignInArguments = @()
-    function Read-FlintSignInApproval { param($Session, $Arguments); $script:SignInAnswers++; $script:SignInArguments = $Arguments; Set-Content -LiteralPath $approval -Value 'y'; return 'y' }
+    function Read-FlintSignInApproval { param($Session, $Executor, $Arguments); $script:SignInAnswers++; $script:SignInArguments = $Arguments; Set-Content -LiteralPath $approval -Value 'y'; return 'y' }
     # The fixture exits 98 when it sees this variable, so a clean sign-in also proves Flint's own credentials stay hidden.
     $savedKey = $env:FLINT_MODEL_API_KEY; $env:FLINT_MODEL_API_KEY = 'must-not-reach-sign-in'
     try { $signedIn = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = $read } } finally { $env:FLINT_MODEL_API_KEY = $savedKey }
@@ -250,7 +229,7 @@ class Recorder {
     Reset-TestSignIn
     # Answering n to the sign-in question ends the turn too: the user says next what to do instead.
     $signInApproval = ${function:Read-FlintSignInApproval}; $agentResponse = ${function:Invoke-AgentResponse}
-    function Read-FlintSignInApproval { param($Session, $Arguments) $script:SignInAnswers++; return Read-FlintYesNo $Session }
+    function Read-FlintSignInApproval { param($Session, $Executor, $Arguments) $script:SignInAnswers++; return Read-FlintYesNo $Session }
     function Read-Host { param($Prompt) return 'n' }
     $script:TurnRequests = 0
     function Invoke-AgentResponse {
@@ -270,7 +249,7 @@ class Recorder {
         Remove-Item -Path function:Read-Host
     }
     Reset-TestSignIn
-    # A device-code prompt from a program inside the pod is that program's output, not a kubectl sign-in.
+    # Arguments after -- go to a program inside the pod, whose device-code prompt is its own output, not a kubectl sign-in.
     $remote = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('exec', 'demo', '--context', 'cc-test', '--namespace', 'team', '--', 'az', 'login') }
     Assert-True ($remote.status -eq 'ok' -and $remote.output.Contains('remote output') -and $remote.output.Contains('REMOTE42')) ('Do not treat a prompt from inside the pod as a kubectl sign-in. ' + $remote.output)
     # Stop kubectl before the worker deadline so its own output explains the timeout.
@@ -285,6 +264,11 @@ class Recorder {
     $oversized = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('large') }
     Assert-True ($oversized.status -eq 'output_limit') ('Bound native output collection. Got ' + $oversized.status + ': ' + $oversized.output)
     Assert-True ((Invoke-TestTool run_command @{ executor = 'az'; arguments = @('version') }).status -eq 'error') 'Azure CLI cannot be used to bypass session authentication.'
+    # A program must be a native executable: cmd.exe would parse the arguments of a wrapper script again.
+    Set-Content -LiteralPath (Join-Path $TestRoot 'wrapped.cmd') -Value '@echo %*' -Encoding ASCII
+    $Session.Commands['wrapped'] = New-FlintCommand @{ executor = 'wrapped'; environment = @(); sign_in_prompt = ''; rules = @(); source = 'core' }
+    $wrapped = Invoke-TestTool run_command @{ executor = 'wrapped'; arguments = @('a&b') }
+    Assert-True ($wrapped.status -eq 'error' -and $wrapped.output -like '*native executables*') ('Refuse a program that is a wrapper script. ' + $wrapped.output)
     $env:PATH = $WorkRoot
     Assert-True ((Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('version', '--client') }).output -like '*kubectl*not found*') 'Report unavailable executors without launching anything.'
     Write-Host 'All command tests passed.'

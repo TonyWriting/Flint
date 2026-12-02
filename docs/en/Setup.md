@@ -33,7 +33,7 @@ Flint/                      setup folder, any name
     Example/
       plugin.json
       guide.md
-      permissions/kubectl.json
+      commands/kubectl.json
 ```
 
 The shared `flint.ini` has the same format as above, without `api_key`. Each subfolder of `Plugins/` is a plugin, and its folder name matches the plugin's `name`.

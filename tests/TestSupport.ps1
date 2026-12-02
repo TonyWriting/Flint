@@ -88,7 +88,7 @@ function New-TestPlugin {
     $manifestDocument = [ordered]@{
         schema_version = 1; name = $Name; version = $Version; summary = 'Fictional widgets used by offline tests.'
         guide = 'guide.md'
-        kubectl = [ordered]@{ rules = 'permissions/kubectl.json'; guarded_patch_resources = @('widgets.example.io', 'widgets') }
+        commands = @('permissions/kubectl.json')
     }
     foreach ($key in $Manifest.Keys) { $manifestDocument[$key] = $Manifest[$key] }
     # A null override removes the field.
@@ -143,6 +143,8 @@ function Remove-TestFixture {
 
 # Sessions load plugins from the test fixture, never from plugins installed in the developer's checkout.
 function Get-FlintPluginDirectory { return Join-Path $script:TestRoot 'plugins' }
+# Flint itself defines no programs; the suites define kubectl the way Flint would, with standard Kubernetes reads.
+function Get-FlintCoreCommandDirectory { return Join-Path $script:RepoRoot 'tests\fixtures\commands' }
 
 # Keep fixture expectations in the same long-path form as session roots.
 $script:TestParent = (Get-Item -LiteralPath $env:TEMP -Force).FullName.TrimEnd('\')
