@@ -73,11 +73,11 @@ example/
 |---|---|
 | `version` | 格式版本，当前为 `1`。 |
 | `executor` | 模型使用的程序名，例如 `kubectl`。Flint 运行 PATH 中同名的原生 `.exe`。`azure` 和 `files` 是保留名称。 |
-| `environment` | 可选，最多 16 个决定程序作用对象的环境变量，例如它的配置文件。审批时会显示这些变量的值，它们也是批准的一部分（见[审批](ToolPermissions.md#审批)）。 |
+| `environment` | 可选，最多 16 个决定程序作用对象的环境变量，例如它的配置文件。审批时会显示这些变量的值，它们是批准的一部分（见[审批](ToolPermissions.md#审批)），也会记入轨迹，因此像凭据的名称（例如 `GITHUB_TOKEN`）会被拒绝。 |
 | `sign_in_prompt` | 可选，程序可能打印的交互式登录提示的正则表达式，Flint 据此提供登录（见[交互式登录](ToolPermissions.md#交互式登录)）。 |
 | `rules` | 只读规则：无需审批的调用。列表为空时，每次调用都需要审批。 |
 
-规则按命令结构匹配：`command` 中的词在开头，之后的选项可以换顺序，也可以写成 `--name=value`；每个参数值都要满足规则，出现未登记或重复的选项、缺少必填选项时不匹配。`values` 限定固定值，`pattern` 用首尾锚定的正则表达式检查可变值，`switch: true` 表示不带值的开关；位置参数由 `positionals.max` 和 `positionals.pattern` 限定。每条规则都标明 `read_only: true`。一次调用要整体匹配一条规则，所以 `get pods,services` 既不匹配 `get pods` 规则，也不匹配 `get services` 规则。
+规则按命令结构匹配：`command` 中的词在开头，之后的选项可以换顺序，也可以写成 `--name=value`；每个参数值都要满足规则，出现未登记或重复的选项、缺少必填选项时不匹配。`values` 限定固定值，`pattern` 用首尾锚定的正则表达式检查可变值，`switch: true` 表示不带值的开关；位置参数由 `positionals.max` 和 `positionals.pattern` 限定。每条规则都标明 `read_only: true`，并且至少允许一个参数，因为每次调用至少有一个参数。一次调用要整体匹配一条规则，所以 `get pods,services` 既不匹配 `get pods` 规则，也不匹配 `get services` 规则。
 
 **哪些调用无需审批由插件决定。** Flint 检查定义的格式，不判断规则放行的内容：如果一条规则匹配到会修改状态的调用，这个调用也会不经询问直接执行。只为从不修改任何东西的调用写规则，并给每个选项写固定值或范围很窄的正则。会运行其他程序、读取本地文件、改变目标或身份、写文件的选项不要放进规则，例如 kubectl 的 `--raw`、`--kubeconfig`、`--server`、`--token`、`--as`。审查一个插件的规则，就是审查 Flint 可以不经询问做哪些事。
 

@@ -10,10 +10,10 @@ function New-FlintWorkerRequest {
             timeout_sec = $TimeoutSec; result_path = $resultPath
             command_invocation = $CommandInvocation
             write_directory = $WriteDirectory
-            # A command's sign-in prompt comes from its definition; a call outside the read-only rules may change state.
-            sign_in_prompt = ''; read_only = [bool]$ReadOnly
+            # A command's sign-in prompts come from its definition; a call outside the read-only rules may change state.
+            sign_in_prompts = @(); read_only = [bool]$ReadOnly
         }
-        if ($Name -ceq 'run_command' -and $CommandInvocation) { $request.sign_in_prompt = Get-FlintSignInPattern $Session ([string]$CommandInvocation.executor) }
+        if ($Name -ceq 'run_command' -and $CommandInvocation) { $request.sign_in_prompts = @(Get-FlintSignInPrompts $Session ([string]$CommandInvocation.executor)) }
         Set-Content -LiteralPath $requestPath -Value (ConvertTo-Json -InputObject $request -Depth 32 -Compress) -Encoding UTF8 -ErrorAction Stop
         # All command-line values are harness-owned paths, never model-generated commands.
         foreach ($path in @($Session.WorkerPath, $requestPath)) {

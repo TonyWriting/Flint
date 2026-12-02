@@ -28,7 +28,7 @@ function New-FlintCommandInvocation {
 }
 
 function Invoke-FlintCommand {
-    param([string]$Root, $ToolArguments, $Invocation, [double]$TimeoutSec, [string]$SessionId, [string]$SignInPrompt, [switch]$ReadOnly)
+    param([string]$Root, $ToolArguments, $Invocation, [double]$TimeoutSec, [string]$SessionId, [string[]]$SignInPrompts = @(), [switch]$ReadOnly)
     if (-not $Invocation -or $Invocation.executor -cne $ToolArguments.executor -or $Invocation.working_directory -cne $Root -or
         (ConvertTo-Json -InputObject @($Invocation.arguments) -Depth 8 -Compress) -cne (ConvertTo-Json -InputObject @($ToolArguments.arguments) -Depth 8 -Compress)) {
         throw 'Missing or inconsistent approved command invocation.'
@@ -39,11 +39,10 @@ function Invoke-FlintCommand {
     }
     $arguments = @(foreach ($value in $ToolArguments.arguments) { ConvertTo-FlintNativeArgument $value })
     # A program can ask for a device-code sign-in on stderr and then wait for it. Nobody sees a hidden process, so it
-    # stops at the prompt its definition names, and the parent offers the sign-in in the terminal. Arguments after --
+    # stops at a prompt its definition names, and the parent offers the sign-in in the terminal. Arguments after --
     # go to another program, such as one in a container, whose own prompt is its output, so those calls are not watched.
-    # Variable names are case-insensitive, so the watched pattern needs a name of its own.
-    $watched = ''
-    if (@($ToolArguments.arguments) -cnotcontains '--') { $watched = $SignInPrompt }
+    $watched = @()
+    if (@($ToolArguments.arguments) -cnotcontains '--') { $watched = @($SignInPrompts) }
     $native = Invoke-FlintProcess -FilePath $program.path -ArgumentList $arguments -TimeoutSec $TimeoutSec -WorkingDirectory $Root -PromptPattern $watched
     if ($native.status -eq 'prompted') {
         $result = @{

@@ -25,7 +25,7 @@ try {
         # Stop the program before the parent stops this worker, leaving time to return what it printed.
         $commandTimeout = $request.timeout_sec - ((Get-FlintElapsedMs $scriptStarted) / 1000) - 5
         if ($commandTimeout -lt 1) { $commandTimeout = 1 }
-        $result = Invoke-FlintCommand $request.root $parsed $request.command_invocation $commandTimeout -SessionId $request.session_id -SignInPrompt ([string]$request.sign_in_prompt) -ReadOnly:([bool]$request.read_only)
+        $result = Invoke-FlintCommand $request.root $parsed $request.command_invocation $commandTimeout -SessionId $request.session_id -SignInPrompts @($request.sign_in_prompts | Where-Object { $_ -is [string] -and $_ }) -ReadOnly:([bool]$request.read_only)
     }
     elseif ($request.name -ceq 'azure_request') { $result = Invoke-FlintAzureHttpRequest $request.root $request.session_id $parsed $request.command_invocation $azureAccessToken $request.timeout_sec }
     elseif ($request.name -ceq 'search_text') { $result = Search-FlintText $request.root $request.session_id $parsed $request.protected_paths }

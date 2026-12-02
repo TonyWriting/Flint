@@ -34,6 +34,10 @@ try {
     )
     $result = Invoke-FlintProcess $nativePowerShell @('-NoProfile', '-NonInteractive', '-File', ('"' + $fixturePath + '"')) 15 $WorkRoot -PromptPattern $promptPattern
     Assert-True ($result.status -eq 'prompted' -and $result.duration_ms -lt 10000 -and $result.stderr.Contains('LATE42')) ('Stop at a prompt that follows long stderr output.' + (Format-TestResult $result))
+    # Prompts from several definitions are matched one by one, so each keeps its own groups and backreferences.
+    Set-Content -LiteralPath $fixturePath -Encoding ASCII -Value @("[Console]::Error.WriteLine('code: code')", 'Start-Sleep -Seconds 30')
+    $result = Invoke-FlintProcess $nativePowerShell @('-NoProfile', '-NonInteractive', '-File', ('"' + $fixturePath + '"')) 15 $WorkRoot -PromptPattern @('(login): \1', '(code): \1')
+    Assert-True ($result.status -eq 'prompted' -and $result.duration_ms -lt 10000) ('Match each prompt pattern on its own.' + (Format-TestResult $result))
     # Shared CI runners have taken 20 to 30 seconds to write about 1 MiB that takes 2 seconds locally. The output
     # limit ends these processes, so a generous time budget only matters when the limit fails. Each fixture sleeps
     # longer than the budget, so a slow write never lets it exit before the limit is reached.

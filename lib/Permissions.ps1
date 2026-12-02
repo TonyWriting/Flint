@@ -19,6 +19,10 @@ function ConvertTo-FlintCommandDefinition {
         if ($Document.environment -isnot [array] -or $Document.environment.Count -gt 16) { throw 'environment must be an array of at most 16 variable names.' }
         foreach ($name in $Document.environment) {
             if ($name -isnot [string] -or $name -cnotmatch '^[A-Za-z_][A-Za-z0-9_]{0,63}$') { throw ("environment has an invalid variable name '" + $name + "'.") }
+            # The values are shown at approval and recorded in the trajectory, so a credential does not belong here.
+            if ($name -match '(?i)(?:^|_)(?:keys?|tokens?|secrets?|password|passwd|pat|credentials?|auth|authorization|sig|signature)(?:_|$)|(?:key|token|secret|password|passwd|credentials?)$') {
+                throw ("environment lists variables whose values are shown at approval and recorded; '" + $name + "' looks like a credential.")
+            }
             if ($environment -contains $name) { throw ("environment repeats '" + $name + "'.") }
             $environment += $name
         }
@@ -55,6 +59,10 @@ function ConvertTo-FlintCommandDefinition {
                 $rule.positionals.pattern -isnot [string] -or -not $rule.positionals.pattern.StartsWith('^') -or -not $rule.positionals.pattern.EndsWith('$') -or
                 @($rule.positionals.PSObject.Properties.Name | Where-Object { $_ -cnotin @('max', 'pattern') }).Count -gt 0) { throw 'Invalid positional argument rule.' }
             $null = '' -cmatch $rule.positionals.pattern
+        }
+        # Every call has at least one argument, so a rule that allows none could never match.
+        if ($rule.command.Count -eq 0 -and @($rule.options.PSObject.Properties).Count -eq 0 -and -not ($null -ne $rule.positionals -and $rule.positionals.max -gt 0)) {
+            throw 'A rule must allow at least one argument: a command word, an option or a positional argument.'
         }
         $entries += @{ rule = $rule; source = $Source }
     }
@@ -110,11 +118,13 @@ function New-FlintCommand {
     }
 }
 
-function Get-FlintSignInPattern {
+function Get-FlintSignInPrompts {
     param([hashtable]$Session, [string]$Executor)
+    # The expressions stay separate: joined into one, their groups and backreferences would be renumbered.
     $command = $Session.Commands[$Executor]
-    if (-not $command -or @($command.sign_in_prompts).Count -eq 0) { return '' }
-    return '(?:' + (@($command.sign_in_prompts) -join ')|(?:') + ')'
+    if (-not $command) { return }
+    # Callers collect the prompts with @(), which keeps one prompt or none an array.
+    return @($command.sign_in_prompts)
 }
 
 function Test-FlintCommandRule {

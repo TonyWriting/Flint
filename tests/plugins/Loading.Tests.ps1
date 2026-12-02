@@ -87,7 +87,7 @@ try {
     try { $both = New-AgentSession -ConfigFile (Join-Path $TestRoot 'flint.ini') -PluginDirectory $shared } finally { Pop-Location }
     Assert-True ((@($both.Commands.kubectl.sources) -join ',') -ceq 'plugin:example,plugin:second' -and @($both.Commands.kubectl.rules).Count -eq 3 -and
         (@($both.Commands.kubectl.environment) -join ',') -ceq 'KUBECONFIG') 'Share a program that two plugins define.'
-    Assert-True ((Get-FlintSignInPattern $both kubectl) -ceq '(?:(?i)enter the code \S+)' -and (Get-FlintSignInPattern $both helm) -ceq '') 'Watch for the sign-in prompts the plugins name.'
+    Assert-True ((@(Get-FlintSignInPrompts $both kubectl) -join '|') -ceq '(?i)enter the code \S+' -and @(Get-FlintSignInPrompts $both helm).Count -eq 0) 'Watch for the sign-in prompts the plugins name.'
     $runTool = @($both.Tools | Where-Object { $_.name -ceq 'run_command' })[0]
     Assert-True ((@($runTool.parameters.properties.executor.enum) -join ',') -ceq 'helm,kubectl' -and $both.Approvals.ContainsKey('helm') -and
         $both.Instructions.Contains('  Commands: kubectl, helm')) 'Offer every program the plugins define.'
@@ -97,7 +97,7 @@ try {
     $worker = New-FlintWorkerRequest $both run_command $parsed -TimeoutSec 5 -CommandInvocation $invocation -ReadOnly
     try {
         $request = ConvertFrom-Json (Get-Content -LiteralPath $worker.request_path -Raw -Encoding UTF8)
-        Assert-True ($request.sign_in_prompt -ceq '(?:(?i)enter the code \S+)' -and $request.read_only -and $null -eq $request.command_invocation.sign_in_prompt -and
+        Assert-True ((@($request.sign_in_prompts) -join '|') -ceq '(?i)enter the code \S+' -and $request.read_only -and $null -eq $request.command_invocation.sign_in_prompts -and
             @($request.command_invocation.environment.PSObject.Properties.Name) -contains 'KUBECONFIG') 'Send the sign-in prompt and the read-only flag to the worker, outside the approval signature.'
     } finally { Remove-FlintWorkerRequest $worker }
     Assert-True (@(Get-AgentTools).name -notcontains 'run_command' -and @(Get-AgentTools -Executors @('kubectl')).name -contains 'run_command') 'Offer run_command only when a program is defined.'

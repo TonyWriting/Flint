@@ -51,6 +51,8 @@ try {
         return $path
     }
     $environment = Test-FlintPlugin (New-DefinitionCase '{"version":1,"executor":"kubectl","environment":["KUBECONFIG"],"sign_in_prompt":"(?i)enter the code","rules":[]}')
+    $optionsOnly = Test-FlintPlugin (New-DefinitionCase '{"version":1,"executor":"tool","rules":[{"command":[],"read_only":true,"options":{"--version":{"required":true,"switch":true}}}]}')
+    Assert-True (@($optionsOnly.commands[0].rules).Count -eq 1) 'Accept a rule for calls made of options only.'
     Assert-True ((@($environment.commands[0].environment) -join ',') -ceq 'KUBECONFIG' -and $environment.commands[0].sign_in_prompt -ceq '(?i)enter the code' -and @($environment.commands[0].rules).Count -eq 0) 'Read the variables and the sign-in prompt of a program.'
     foreach ($case in @(
         @{ json = '{"version":1,"executor":"kubectl","rules":[],"extra":1}'; pattern = '*can add environment and sign_in_prompt*' },
@@ -60,6 +62,9 @@ try {
         @{ json = '{"version":1,"executor":"azure","rules":[]}'; pattern = '*other than azure and files*' },
         @{ json = '{"version":1,"executor":"kubectl","environment":["KUBE-CONFIG"],"rules":[]}'; pattern = '*invalid variable name*' },
         @{ json = '{"version":1,"executor":"kubectl","environment":["KUBECONFIG","kubeconfig"],"rules":[]}'; pattern = "*repeats 'kubeconfig'*" },
+        @{ json = '{"version":1,"executor":"aws","environment":["AWS_SECRET_ACCESS_KEY"],"rules":[]}'; pattern = "*'AWS_SECRET_ACCESS_KEY' looks like a credential*" },
+        @{ json = '{"version":1,"executor":"gh","environment":["GITHUB_TOKEN"],"rules":[]}'; pattern = "*'GITHUB_TOKEN' looks like a credential*" },
+        @{ json = '{"version":1,"executor":"tool","rules":[{"command":[],"read_only":true,"options":{}}]}'; pattern = '*at least one argument*' },
         @{ json = '{"version":1,"executor":"kubectl","sign_in_prompt":"(unclosed","rules":[]}'; pattern = '*not a valid regular expression*' },
         @{ json = '{"version":1,"executor":"kubectl","rules":[{"command":["get"],"read_only":true,"options":{"--output":{"pattern":"json"}}}]}'; pattern = '*anchored*' },
         @{ json = 'not json'; pattern = '*not valid JSON*' }
