@@ -38,16 +38,15 @@ function New-AgentSession {
     if (-not $root.PSIsContainer -or $root.PSProvider.Name -ne 'FileSystem') { throw 'The current PowerShell location must be a filesystem directory.' }
     $config = Read-FlintConfig $ConfigFile
     if ($config.ContextWindow -le $MaxOutputTokens) { throw ('context_window in flint.ini must exceed MaxOutputTokens ({0}), which is reserved for each answer.' -f $MaxOutputTokens) }
-    # Core rules are part of the installation; plugins add reviewed reads, guarded resources and knowledge for this session.
+    # Plugins add knowledge and the programs run_command may run; a plugin's program replaces one Flint defines.
     $installRoot = Split-Path $PSScriptRoot -Parent
     if (-not $PluginDirectory) { $PluginDirectory = Get-FlintPluginDirectory }
     $plugins = Read-FlintPlugins $PluginDirectory
-    $commandRules = @(Read-FlintCommandRuleFile (Join-Path $installRoot 'tools\permissions\kubectl.json') 'kubectl' 'core')
-    $guarded = @()
-    foreach ($plugin in @($plugins.loaded)) {
-        $commandRules += @($plugin.rules)
-        foreach ($resource in @($plugin.guarded)) { if ($guarded -cnotcontains $resource) { $guarded += $resource } }
-    }
+    $commands = Get-FlintCommands (Get-FlintCoreCommandDirectory) @($plugins.loaded)
+    # A program named keys would hide the Keys property of the table; PSBase reaches the table itself.
+    $executors = @($commands.PSBase.Keys | Sort-Object)
+    $approvals = @{ azure = @(); files = @() }
+    foreach ($executor in $executors) { $approvals[$executor] = @() }
     if (-not $TrajectoryDirectory) { $TrajectoryDirectory = Join-Path $root.FullName '.flint\trajectories' }
     $logDirectory = New-Item -ItemType Directory -Path $TrajectoryDirectory -Force -ErrorAction Stop
     Assert-FlintNoLinkInPath $logDirectory.FullName 'TrajectoryDirectory must be a filesystem directory without junctions or symlinks.'
@@ -67,7 +66,7 @@ function New-AgentSession {
         Id = $id; Started = $started; Root = $root.FullName
         Model = $config.Model; Effort = $config.Effort
         ApiKey = $config.ApiKey; ApiKeyHelp = $config.ApiKeyHelp; ApiEndpoint = $config.ApiEndpoint
-        History = @(); Tools = @(Get-AgentTools); Instructions = Get-FlintInstructions -Plugins @($plugins.loaded)
+        History = @(); Tools = @(Get-AgentTools -Executors $executors); Instructions = Get-FlintInstructions -Plugins @($plugins.loaded)
         TrajectoryPath = $logPath; EventSequence = $sequence; LogFailed = $false
         EntryPath = Join-Path $installRoot 'agent.ps1'
         ResumeReady = $false; ResumedFrom = $resumedFrom
@@ -75,8 +74,8 @@ function New-AgentSession {
         Azure = @{ Initialized = $false; Status = 'unavailable'; Message = 'Azure has not been initialized. Restart Flint to initialize Azure authentication.' }
         ProtectedPaths = @($config.ConfigPath, $logDirectory.FullName)
         Plugins = @($plugins.loaded); PluginErrors = @($plugins.errors)
-        CommandRules = @{ kubectl = $commandRules }; GuardedPatchResources = @($guarded | Sort-Object)
-        Approvals = @{ kubectl = @(); azure = @(); files = @() }
+        Commands = $commands
+        Approvals = $approvals
         RequestTimeoutSec = $RequestTimeoutSec; ToolTimeoutSec = $ToolTimeoutSec
         TurnLimit = 30
         MaxToolCalls = $MaxToolCalls; MaxParallelTools = $MaxParallelTools; MaxOutputTokens = $MaxOutputTokens
@@ -115,6 +114,7 @@ function New-AgentSession {
         context_window = $session.ContextWindow; max_output_tokens = $MaxOutputTokens; reasoning_effort = $session.Effort
         resumed_from = $resumedFrom; instructions = $session.Instructions; tools = $session.Tools
         plugins = @(Get-FlintPluginRecords $session.Plugins); plugin_errors = @($session.PluginErrors)
+        commands = @(foreach ($executor in $executors) { [ordered]@{ executor = $executor; sources = @($commands[$executor].sources); rules = @($commands[$executor].rules).Count } })
     }
     # The commit is read from .git, without git itself; an installation that is not a git clone records none.
     $commit = Get-FlintInstallCommit $installRoot

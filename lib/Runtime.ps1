@@ -18,14 +18,14 @@ function Wait-FlintRetry {
 }
 
 function Start-FlintProcess {
-    param([string]$FilePath, [string[]]$ArgumentList, [double]$TimeoutSec, [string]$WorkingDirectory, [hashtable]$Session, [string]$ModelApiKey, [string]$AzureAccessToken, [string]$PromptPattern)
+    param([string]$FilePath, [string[]]$ArgumentList, [double]$TimeoutSec, [string]$WorkingDirectory, [hashtable]$Session, [string]$ModelApiKey, [string]$AzureAccessToken, [string[]]$PromptPattern)
     $scratch = Join-Path $env:TEMP ('flint-process-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $scratch -ErrorAction Stop | Out-Null
     $stdoutPath = Join-Path $scratch 'stdout.txt'
     $stderrPath = Join-Path $scratch 'stderr.txt'
     $state = @{ process = $null; scratch = $scratch; stdout_path = $stdoutPath; stderr_path = $stderrPath
         started = [datetime]::UtcNow; timeout_sec = $TimeoutSec; status = 'ok'; exit_code = $null; result = $null
-        prompt_pattern = $PromptPattern; stderr_checked = 0L }
+        prompt_patterns = @($PromptPattern | Where-Object { $_ }); stderr_checked = 0L }
     $ready = $false
     try {
         $passModelKey = 'ModelApiKey' -in $PSBoundParameters.Keys
@@ -74,7 +74,7 @@ function Test-FlintProcess {
     }
     if ((Get-FlintElapsedMs $State.started) -ge ($State.timeout_sec * 1000)) { $State.status = 'timeout'; return $true }
     if ((Get-FlintCaptureBytes $State) -gt 1048576) { $State.status = 'output_limit'; return $true }
-    if ($State.prompt_pattern -and (Test-Path -LiteralPath $State.stderr_path)) {
+    if (@($State.prompt_patterns).Count -gt 0 -and (Test-Path -LiteralPath $State.stderr_path)) {
         # A hidden process cannot answer a prompt; stop at the prompt instead of waiting for the timeout.
         $length = (Get-Item -LiteralPath $State.stderr_path).Length
         # The output limit is checked first, so the capture read here stays near 1 MiB at most.
@@ -82,7 +82,9 @@ function Test-FlintProcess {
             $State.stderr_checked = $length
             $text = ''
             try { $text = [string](Get-Content -LiteralPath $State.stderr_path -Raw -Encoding UTF8 -ErrorAction Stop) } catch { }
-            if ($text -match $State.prompt_pattern) {
+            # Each pattern is matched on its own: joined into one expression, their groups and backreferences would be renumbered.
+            foreach ($pattern in @($State.prompt_patterns)) {
+                if ($text -notmatch $pattern) { continue }
                 # Output can grow while the capture is read; the output limit still takes precedence over a prompt.
                 $State.status = 'prompted'
                 if ((Get-FlintCaptureBytes $State) -gt 1048576) { $State.status = 'output_limit' }
@@ -144,7 +146,7 @@ function Complete-FlintProcess {
 }
 
 function Invoke-FlintProcess {
-    param([string]$FilePath, [string[]]$ArgumentList, [double]$TimeoutSec, [string]$WorkingDirectory, [hashtable]$Session, [string]$ModelApiKey, [string]$AzureAccessToken, [string]$PromptPattern)
+    param([string]$FilePath, [string[]]$ArgumentList, [double]$TimeoutSec, [string]$WorkingDirectory, [hashtable]$Session, [string]$ModelApiKey, [string]$AzureAccessToken, [string[]]$PromptPattern)
     $state = $null; $result = $null
     try {
         $state = Start-FlintProcess @PSBoundParameters

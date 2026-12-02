@@ -2,7 +2,7 @@ function Get-FlintParallelCall {
     param([hashtable]$Session, $Call)
     # Eligibility comes from registered operations and reviewed rules, never from model-provided purpose text.
     try {
-        $parsed = ConvertTo-FlintToolArguments $Call.name $Call.arguments
+        $parsed = ConvertTo-FlintToolArguments $Call.name $Call.arguments @($Session.Commands.PSBase.Keys)
         if (Test-FlintUnsafeArguments $Session $Call.arguments) { return $null }
         $plan = @{ arguments = $parsed; invocation = $null; azure = $false; event = ''; source = ''; rule_source = '' }
         if ($Call.name -cin @('read_file', 'list_files', 'search_text')) { return $plan }
@@ -114,7 +114,7 @@ function Invoke-FlintParallelTools {
                             $waiting = @($states | Where-Object { -not $_.done -and -not $_.result -and -not $_.worker -and -not $_.in_process -and [datetime]::UtcNow -ge $_.next_attempt })
                             if ($waiting.Count -eq 0) { $state.result = Invoke-FlintInProcessTool $Session $state.call.name $state.parsed }
                         } else {
-                            $state.worker = Start-FlintWorker $Session $state.call.name $state.parsed -TimeoutSec $remaining -CommandInvocation $state.plan.invocation -AzureAccessToken $state.access_token
+                            $state.worker = Start-FlintWorker $Session $state.call.name $state.parsed -TimeoutSec $remaining -CommandInvocation $state.plan.invocation -AzureAccessToken $state.access_token -ReadOnly
                         }
                     }
                 } catch {

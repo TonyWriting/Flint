@@ -32,27 +32,23 @@ try {
     $logs = @('logs', 'a', '--context', 'cluster', '--namespace', 'ns', '--tail', '200', '--previous', '--container', 'app')
     Assert-True ((Invoke-CommandFixture $logs).status -eq 'ok') 'Read a bounded log tail of one pod without approval.'
     Assert-True ((Invoke-CommandFixture @('get', 'pods', 'a', 'b', '--context', 'cluster', '--namespace', 'ns')).status -eq 'ok') 'Read several named objects of one kind without approval.'
-    foreach ($tokens in @(
-        @{ a = @('get', 'pods,services', '--context', 'cluster', '--namespace', 'ns', '--output', 'json') },
-        @{ a = @('get', 'pods,services', 'a', 'b', '--context', 'cluster', '--namespace', 'ns') },
-        @{ a = @('get', 'deployments/a', 'services/a', 'services/a-lb', '--context', 'cluster', '--namespace', 'ns', '--output', 'json') },
-        @{ a = @('describe', 'pods/a', '--context', 'cluster', '--namespace', 'ns') }
-    )) { Assert-True ((Invoke-CommandFixture $tokens.a).status -eq 'ok') ('Read several kinds, or TYPE/NAME pairs, when every kind matches a rule: ' + ($tokens.a -join ' ')) }
     $combinedCall = @{ name = 'run_command'; arguments = (ConvertTo-Json -Compress @{ executor = 'kubectl'; arguments = @('get', 'deployments/a', 'services/a', '--context', 'cluster', '--namespace', 'ns'); purpose = 'Read two kinds.' }) }
-    Assert-True ($null -ne (Get-FlintParallelCall $Session $combinedCall)) 'Combined reads join the parallel scheduler.'
     Assert-True ($Prompts -eq 0) 'Never ask for fixed reads.'
+    # A call matches a rule as a whole, so a read of several kinds or of TYPE/NAME pairs needs approval.
     $pairs = @(@('get') + @(foreach ($index in 1..11) { 'pods/pod' + $index }) + @('--context', 'cluster', '--namespace', 'ns'))
-    $script:Answers = @('n', 'n', 'n', 'n', 'n', 'n', 'n'); $count = $Executions.Count
-    foreach ($tokens in @(
-        @{ a = @('get', 'pods,secrets', '--context', 'cluster', '--namespace', 'ns') },
-        @{ a = @('get', 'pods,', '--context', 'cluster', '--namespace', 'ns') },
-        @{ a = @('get', 'pods,services', '--context', 'cluster') },
-        @{ a = @('get', 'pods/a', 'b', '--context', 'cluster', '--namespace', 'ns') },
-        @{ a = @('get', 'pods/a/b', '--context', 'cluster', '--namespace', 'ns') },
-        @{ a = @('get', 'pods,services/a', '--context', 'cluster', '--namespace', 'ns') },
-        @{ a = $pairs }
-    )) { Assert-True ((Invoke-CommandFixture $tokens.a).status -eq 'denied') ('A combined read needs approval unless every part matches a rule: ' + ($tokens.a -join ' ')) }
-    Assert-True ($Executions.Count -eq $count -and $Prompts -eq 7) 'Combined reads outside the rules never run without approval.'
+    $combined = @(
+        @('get', 'pods,services', '--context', 'cluster', '--namespace', 'ns', '--output', 'json'),
+        @('get', 'pods,services', 'a', 'b', '--context', 'cluster', '--namespace', 'ns'),
+        @('get', 'deployments/a', 'services/a', 'services/a-lb', '--context', 'cluster', '--namespace', 'ns', '--output', 'json'),
+        @('describe', 'pods/a', '--context', 'cluster', '--namespace', 'ns'),
+        @('get', 'pods,secrets', '--context', 'cluster', '--namespace', 'ns'),
+        @('get', 'pods/a/b', '--context', 'cluster', '--namespace', 'ns'),
+        $pairs
+    )
+    $script:Answers = @($combined | ForEach-Object { 'n' }); $count = $Executions.Count
+    foreach ($tokens in $combined) { Assert-True ((Invoke-CommandFixture $tokens).status -eq 'denied') ('A combined read matches no single rule, so it needs approval: ' + ($tokens -join ' ')) }
+    Assert-True ($Executions.Count -eq $count -and $Prompts -eq $combined.Count) 'Combined reads never run without approval.'
+    Assert-True ($null -eq (Get-FlintParallelCall $Session $combinedCall)) 'Combined reads stay out of the parallel scheduler.'
     $script:Prompts = 0
     $tooMany = @(@('get', 'pods') + @(foreach ($index in 1..11) { 'pod' + $index }) + @('--context', 'cluster', '--namespace', 'ns')); $count = $Executions.Count
     $script:Answers = @('n', 'n', 'n', 'n', 'n', 'n', 'n', 'n')
@@ -113,16 +109,16 @@ try {
     $script:ApprovalDelay = 0; $Session.ToolTimeoutSec = 30
     $rulesFile = Join-Path $TestRoot 'invalid-kubectl.json'
     Set-Content -LiteralPath $rulesFile -Value '{broken' -Encoding UTF8
-    Assert-Throws { Read-FlintCommandRuleFile $rulesFile kubectl core } '*not valid JSON*'
+    Assert-Throws { Read-FlintCommandDefinitionFile $rulesFile core } '*not valid JSON*'
     Set-Content -LiteralPath $rulesFile -Value '{"version":1,"executor":"kubectl","rules":[{"command":["vm","restart"],"read_only":false,"options":{}}]}' -Encoding UTF8
-    Assert-Throws { Read-FlintCommandRuleFile $rulesFile kubectl core } '*read-only*'
-    Assert-True ((@($Session.CommandRules.kubectl) | Where-Object { $_.source -cne 'core' }).Count -eq 0) 'Without plugins, every loaded rule comes from the installation.'
-    $loadedRules = $Session.CommandRules
-    $Session.CommandRules = @{ kubectl = @() }
+    Assert-Throws { Read-FlintCommandDefinitionFile $rulesFile core } '*read-only*'
+    Assert-True ((@($Session.Commands.kubectl.rules) | Where-Object { $_.source -cne 'core' }).Count -eq 0 -and (@($Session.Commands.kubectl.sources) -join ',') -ceq 'core') 'Without plugins, the program and its rules come from Flint.'
+    $loadedRules = $Session.Commands.kubectl.rules
+    $Session.Commands.kubectl.rules = @()
     $script:Answers = @('n'); $count = $Executions.Count
     Assert-True ((Invoke-CommandFixture $showA).status -eq 'denied' -and $Executions.Count -eq $count) 'Without loaded rules, reads need approval.'
     Assert-True ($null -eq (Get-FlintParallelCall $Session $readCall)) 'Without loaded rules, reads stay sequential.'
-    $Session.CommandRules = $loadedRules
+    $Session.Commands.kubectl.rules = $loadedRules
     Assert-True ($null -ne (Get-FlintParallelCall $Session $readCall)) 'Re-evaluate restored rules without retaining a stale decision.'
     $events = @(Get-TestEvents)
     Assert-True (@($events | Where-Object { $_.event -eq 'command_permission' -and $_.data.source -eq 'fixed_read' -and $_.data.rule_source -ceq 'core' }).Count -gt 0) 'Record which rule set authorized each automatic read.'

@@ -16,9 +16,9 @@
 
 ## Design principles
 
-- **Lightweight**: Flint itself needs only the built-in Windows PowerShell 5.1 and runs under ConstrainedLanguage mode. The Azure and Kubernetes tools reuse the Azure CLI or Azure PowerShell and kubectl already on the device.
+- **Lightweight**: Flint itself needs only the built-in Windows PowerShell 5.1 and runs under ConstrainedLanguage mode. The Azure tools reuse the Azure CLI or Azure PowerShell already on the device, and programs that plugins provide, such as kubectl, run as installed.
 - **Secure**: Reads run automatically under rules, and every other call waits for your approval, except file writes inside the working directory. Approval depends only on the actual call, and credentials are redacted before they are displayed, logged or sent to the model.
-- **Pluggable**: The core provides general mechanisms, and teams add read-only rules, guarded resources and operating guides through plugins. Plugins contain only data: they can widen read-only queries but never allow changes.
+- **Pluggable**: The core provides general mechanisms, and teams add programs, such as kubectl, and operating guides through plugins. Plugins contain only data: a plugin names the programs Flint may run and which of their calls run without approval, so its rules deserve the same review as any automation.
 - **Verifiable**: Every session records a full trajectory that you can review or resume. When the outcome of a change is uncertain, Flint marks it and requires the actual state to be checked before continuing.
 
 ## Quick start
@@ -27,7 +27,7 @@ Flint needs:
 
 - Windows PowerShell 5.1, the built-in `powershell.exe`. Flint supports only this version.
 - For the Azure tools: Azure CLI, or the `Az.Accounts` module of Azure PowerShell. Flint reuses their existing sign-in at startup; sign in once in the terminal when needed.
-- For the Kubernetes tools: `kubectl` on PATH and a configured kubeconfig.
+- For programs that plugins provide, such as kubectl: the program on PATH and its own configuration, such as a kubeconfig.
 
 ```powershell
 git clone --depth 1 https://github.com/TonyWriting/Flint.git
@@ -70,7 +70,7 @@ powershell.exe -NoProfile -File .\agent.ps1 -Prompt 'Summarize the logs in this 
 # Choose a session saved in this working directory and resume it.
 powershell.exe -NoProfile -File .\agent.ps1 -Resume
 
-# Use only file and Kubernetes tools, without Azure sign-in.
+# Skip Azure sign-in and use only file tools and programs from plugins.
 powershell.exe -NoProfile -File .\agent.ps1 -NoAzure
 ```
 
@@ -94,16 +94,16 @@ powershell.exe -NoProfile -File .\agent.ps1 -NoAzure
 | `write_file` | Create or overwrite a text file |
 | `edit_file` | Replace the one matching piece of text in a file |
 | `create_directory` | Create a directory |
-| `run_command` | Run a `kubectl` command; only kubectl is supported, not other programs or shell commands |
+| `run_command` | Run a program that an installed plugin provides, such as kubectl; never a shell command |
 | `azure_request` | Call the Azure Resource Manager REST API |
 
-Reads run automatically: file reads and searches, Azure GET requests, Resource Graph queries that match the rules, and kubectl commands that match reviewed read-only rules. File writes inside the working directory run directly. Every other change, including writes outside the working directory, other kubectl commands and Azure requests, is shown in full and waits for your `y/n`. Credential files and Flint's own code are protected, so the model cannot rewrite them.
+Reads run automatically: file reads and searches, Azure GET requests, Resource Graph queries that match the rules, and program calls that match a plugin's read-only rules. File writes inside the working directory run directly. Every other change, including writes outside the working directory, other program calls and Azure requests, is shown in full and waits for your `y/n`. Credential files and Flint's own code are protected, so the model cannot rewrite them.
 
 ## Documentation
 
 - [Setup](docs/en/Setup.md): the `flint.ini` format, team setup folders and `-Setup`.
-- [Plugins](docs/en/Plugins.md): read-only rules, guarded resources and operating guides for a specific platform.
-- [Tools and permissions](docs/en/ToolPermissions.md): automatic execution and approval, kubectl, Azure sign-in, protected paths.
+- [Plugins](docs/en/Plugins.md): programs and operating guides for a specific platform.
+- [Tools and permissions](docs/en/ToolPermissions.md): automatic execution and approval, programs, Azure sign-in, protected paths.
 - [Sessions](docs/en/Sessions.md): stopping and continuing, the context budget, parallel execution, trajectories and command-line parameters.
 - [Development](docs/en/Development.md): code layout and tests.
 - [Writing documentation](docs/en/Documentation.md): what the documentation covers, and what is left to code comments and runtime messages.

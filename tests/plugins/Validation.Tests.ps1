@@ -10,13 +10,13 @@ try {
     $valid = New-PluginCase
     $plugin = Test-FlintPlugin $valid
     Assert-True ($plugin.name -ceq 'example' -and $plugin.version -ceq '1.0.0' -and $plugin.file_count -eq 5) 'Accept a complete data-only plugin.'
-    Assert-True (@($plugin.rules).Count -eq 2 -and $plugin.rules[0].source -ceq 'plugin:example') 'Tag plugin rules with their source.'
-    Assert-True ((@($plugin.guarded) -join ',') -ceq 'widgets.example.io,widgets') 'Return guarded patch resources in declared order.'
+    Assert-True (@($plugin.commands).Count -eq 1 -and $plugin.commands[0].executor -ceq 'kubectl' -and @($plugin.commands[0].rules).Count -eq 2 -and
+        $plugin.commands[0].rules[0].source -ceq 'plugin:example') 'Read the programs a plugin defines, with rules tagged by their source.'
     Assert-True ((Test-Path -LiteralPath $plugin.guide -PathType Leaf) -and $plugin.guide.EndsWith('\guide.md')) 'Resolve the guide to a file inside the plugin.'
-    $minimal = New-PluginCase -Manifest @{ kubectl = $null }
+    $minimal = New-PluginCase -Manifest @{ commands = $null }
     $plugin = Test-FlintPlugin $minimal
-    Assert-True (@($plugin.rules).Count -eq 0 -and @($plugin.guarded).Count -eq 0) 'A knowledge-only plugin needs only a manifest and a guide.'
-    Assert-True (@(Read-FlintCommandRuleFile (Join-Path $RepoRoot 'tools\permissions\kubectl.json') kubectl core).Count -gt 0) 'The installation rules satisfy the shared rule floor.'
+    Assert-True (@($plugin.commands).Count -eq 0) 'A knowledge-only plugin needs only a manifest and a guide.'
+    Assert-True (@((Read-FlintCommandDefinitionFile (Join-Path $RepoRoot 'tests\fixtures\commands\kubectl.json') core).rules).Count -gt 0) 'Read a definition in the format Flint uses for its own programs.'
 
     Assert-Throws { Test-FlintPlugin (Join-Path $TestRoot 'missing') } '*Plugin directory not found*'
     $empty = Join-Path $TestRoot 'empty'
@@ -33,57 +33,42 @@ try {
         @{ manifest = @{ guide = 'C:/guide.md' }; pattern = "*relative path inside the plugin*" },
         @{ manifest = @{ guide = 'docs/index.txt' }; pattern = '*must name a .md file*' },
         @{ manifest = @{ docs_index = 'docs/index.md' }; pattern = "*unknown field 'docs_index'*" },
-        @{ manifest = @{ kubectl = @{ rules = 'permissions/kubectl.json'; extra = $true } }; pattern = "*kubectl has an unknown field*" },
-        @{ manifest = @{ kubectl = @{ guarded_patch_resources = @('Widgets!') } }; pattern = '*invalid resource name*' },
-        @{ manifest = @{ kubectl = @{ guarded_patch_resources = @('widgets', 'widgets') } }; pattern = "*repeats 'widgets'*" }
+        @{ manifest = @{ kubectl = @{ rules = 'permissions/kubectl.json' } }; pattern = "*unknown field 'kubectl'*" },
+        @{ manifest = @{ commands = 'permissions/kubectl.json' }; pattern = '*commands must be an array*' },
+        @{ manifest = @{ commands = @() }; pattern = '*commands must be an array of 1 to 16*' },
+        @{ manifest = @{ commands = @('permissions/missing.json') }; pattern = '*commands permissions/missing.json*not a valid file*' },
+        @{ manifest = @{ commands = @('permissions/kubectl.json', 'permissions/kubectl.json') }; pattern = '*defines kubectl again*' }
     )) { Assert-Throws { Test-FlintPlugin (New-PluginCase -Manifest $case.manifest) } $case.pattern }
 
-    # Every rule source shares the same floor; plugins cannot widen reads beyond it.
-    $unscoped = New-TestRule @('get', 'widgets.example.io')
-    $unscoped.options['--context'].required = $false
-    $raw = New-TestRule @('get', 'widgets.example.io')
-    $raw.options['--raw'] = [ordered]@{ pattern = '^/.*$' }
-    # Cross-namespace reads are allowed only as a selector-scoped get.
-    $everywhere = New-TestRule @('get', 'widgets.example.io') -ClusterScoped
-    $everywhere.options['--all-namespaces'] = [ordered]@{ required = $true; switch = $true }
-    $everywhere.options['--selector'] = [ordered]@{ required = $true; pattern = '^[a-z0-9./-]+=[a-z0-9.-]+$' }
-    Assert-True (@((Test-FlintPlugin (New-PluginCase -Rules @($everywhere))).rules).Count -eq 1) 'Accept a selector-scoped cross-namespace get.'
-    $unselected = New-TestRule @('get', 'widgets.example.io') -ClusterScoped
-    $unselected.options['--all-namespaces'] = [ordered]@{ required = $true; switch = $true }
-    $mixed = New-TestRule @('get', 'widgets.example.io')
-    $mixed.options['--all-namespaces'] = [ordered]@{ required = $true; switch = $true }
-    $mixed.options['--selector'] = [ordered]@{ required = $true; pattern = '^[a-z]+=[a-z]+$' }
-    foreach ($case in @(
-        @{ rules = @($unselected); pattern = '*--all-namespaces only with get*required --selector*' },
-        @{ rules = @($mixed); pattern = '*--all-namespaces only with get*without --namespace*' },
-        @{ rules = @((New-TestRule @('get', 'secrets'))); pattern = '*cannot read Secrets*' },
-        @{ rules = @((New-TestRule @('get', 'secret.v1'))); pattern = '*cannot read Secrets*' },
-        @{ rules = @((New-TestRule @('delete', 'widgets.example.io'))); pattern = '*must use get, describe*' },
-        @{ rules = @((New-TestRule @('get'))); pattern = '*exactly one resource type*' },
-        @{ rules = @($raw); pattern = '*cannot allow option --raw*' },
-        @{ rules = @($unscoped); pattern = '*must require --context*' }
-    )) { Assert-Throws { Test-FlintPlugin (New-PluginCase -Rules $case.rules) } ('*kubectl.rules*' + $case.pattern) }
-    # Log rules must stay bounded to one pod's recent output.
-    function New-LogsRule {
-        param([string]$Tail = '^([1-9][0-9]{0,2}|1000)$', [switch]$Optional)
-        $options = [ordered]@{
-            '--context' = [ordered]@{ required = $true; pattern = '^[a-z0-9-]+$' }
-            '--namespace' = [ordered]@{ required = $true; pattern = '^[a-z0-9-]+$' }
-            '--tail' = [ordered]@{ required = (-not $Optional); pattern = $Tail }
-        }
-        return [ordered]@{ command = @('logs'); read_only = $true; options = $options; positionals = [ordered]@{ max = 1; pattern = '^[a-z0-9.-]+$' } }
+    # A definition is checked for its structure only; which calls are read-only is the plugin's decision.
+    $any = New-TestRule @('delete', 'secrets')
+    $any.options['--raw'] = [ordered]@{ pattern = '^/.*$' }
+    Assert-True (@((Test-FlintPlugin (New-PluginCase -Rules @($any))).commands[0].rules).Count -eq 1) 'Accept any rule with a valid structure.'
+    function New-DefinitionCase {
+        param([string]$Json)
+        $path = New-PluginCase
+        Set-Content -LiteralPath (Join-Path $path 'permissions\kubectl.json') -Value $Json -Encoding UTF8
+        return $path
     }
-    Assert-True (@((Test-FlintPlugin (New-PluginCase -Rules @((New-LogsRule)))).rules).Count -eq 1) 'Accept a bounded log rule.'
-    $follow = New-LogsRule
-    $follow.options['--follow'] = [ordered]@{ switch = $true }
-    $since = New-LogsRule
-    $since.options['--since'] = [ordered]@{ pattern = '^[0-9]+h$' }
+    $environment = Test-FlintPlugin (New-DefinitionCase '{"version":1,"executor":"kubectl","environment":["KUBECONFIG"],"sign_in_prompt":"(?i)enter the code","rules":[]}')
+    $optionsOnly = Test-FlintPlugin (New-DefinitionCase '{"version":1,"executor":"tool","rules":[{"command":[],"read_only":true,"options":{"--version":{"required":true,"switch":true}}}]}')
+    Assert-True (@($optionsOnly.commands[0].rules).Count -eq 1) 'Accept a rule for calls made of options only.'
+    Assert-True ((@($environment.commands[0].environment) -join ',') -ceq 'KUBECONFIG' -and $environment.commands[0].sign_in_prompt -ceq '(?i)enter the code' -and @($environment.commands[0].rules).Count -eq 0) 'Read the variables and the sign-in prompt of a program.'
     foreach ($case in @(
-        @{ rules = @($follow); pattern = '*cannot allow option --follow*' },
-        @{ rules = @((New-LogsRule -Optional)); pattern = '*must require --tail*' },
-        @{ rules = @((New-LogsRule -Tail '^[0-9]+$')); pattern = '*1 to 1000 lines only*' },
-        @{ rules = @($since); pattern = '*--since only with a pattern limited to one hour*' }
-    )) { Assert-Throws { Test-FlintPlugin (New-PluginCase -Rules $case.rules) } ('*kubectl.rules*' + $case.pattern) }
+        @{ json = '{"version":1,"executor":"kubectl","rules":[],"extra":1}'; pattern = '*can add environment and sign_in_prompt*' },
+        @{ json = '{"version":2,"executor":"kubectl","rules":[]}'; pattern = '*needs version 1*' },
+        @{ json = '{"version":1,"executor":"kubectl"}'; pattern = '*needs version 1, executor and rules*' },
+        @{ json = '{"version":1,"executor":"kube ctl","rules":[]}'; pattern = '*executor must be a program name*' },
+        @{ json = '{"version":1,"executor":"azure","rules":[]}'; pattern = '*other than azure and files*' },
+        @{ json = '{"version":1,"executor":"kubectl","environment":["KUBE-CONFIG"],"rules":[]}'; pattern = '*invalid variable name*' },
+        @{ json = '{"version":1,"executor":"kubectl","environment":["KUBECONFIG","kubeconfig"],"rules":[]}'; pattern = "*repeats 'kubeconfig'*" },
+        @{ json = '{"version":1,"executor":"aws","environment":["AWS_SECRET_ACCESS_KEY"],"rules":[]}'; pattern = "*'AWS_SECRET_ACCESS_KEY' looks like a credential*" },
+        @{ json = '{"version":1,"executor":"gh","environment":["GITHUB_TOKEN"],"rules":[]}'; pattern = "*'GITHUB_TOKEN' looks like a credential*" },
+        @{ json = '{"version":1,"executor":"tool","rules":[{"command":[],"read_only":true,"options":{}}]}'; pattern = '*at least one argument*' },
+        @{ json = '{"version":1,"executor":"kubectl","sign_in_prompt":"(unclosed","rules":[]}'; pattern = '*not a valid regular expression*' },
+        @{ json = '{"version":1,"executor":"kubectl","rules":[{"command":["get"],"read_only":true,"options":{"--output":{"pattern":"json"}}}]}'; pattern = '*anchored*' },
+        @{ json = 'not json'; pattern = '*not valid JSON*' }
+    )) { Assert-Throws { Test-FlintPlugin (New-DefinitionCase $case.json) } ('*commands permissions/kubectl.json*' + $case.pattern) }
     $writeRule = New-TestRule @('get', 'widgets.example.io')
     $writeRule.read_only = $false
     Assert-Throws { Test-FlintPlugin (New-PluginCase -Rules @($writeRule)) } '*read-only*'

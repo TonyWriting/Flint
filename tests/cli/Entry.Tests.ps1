@@ -153,6 +153,6 @@ if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
     $statusLogs = Join-Path $TestRoot 'plugin-logs'
     $output = @('/status', '/exit') | & $powerShell -NoProfile -File $launcher -CliPath $cliPath -LogDirectory $statusLogs
     $transcript = $output -join "`n"
-    Assert-True ($LASTEXITCODE -eq 0 -and $transcript.Contains('Plugins: example 1.0.0') -and $transcript.Contains('Plugin example 1.0.0: 2 reviewed reads')) 'Load the installed plugin in a new session and show it in /status.'
+    Assert-True ($LASTEXITCODE -eq 0 -and $transcript.Contains('Plugins: example 1.0.0') -and $transcript.Contains('Plugin example 1.0.0: commands kubectl (2 read-only rules)') -and $transcript.Contains('Commands: kubectl from plugin example')) 'Load the installed plugin in a new session and show it in /status.'
     Write-Host 'All CLI tests passed.'
 } finally { Remove-TestFixture }

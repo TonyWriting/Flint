@@ -18,13 +18,14 @@ $loadMs = Get-FlintElapsedMs $scriptStarted
 $runStarted = [datetime]::UtcNow
 $request = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8 -ErrorAction Stop) -ErrorAction Stop
 try {
-    $parsed = ConvertTo-FlintToolArguments $request.name (ConvertTo-Json -InputObject $request.arguments -Depth 16 -Compress)
+    # The parent authorized the program of a command; it is the only one this worker accepts.
+    $executors = @($request.command_invocation.executor | Where-Object { $_ -is [string] -and $_ })
+    $parsed = ConvertTo-FlintToolArguments $request.name (ConvertTo-Json -InputObject $request.arguments -Depth 16 -Compress) $executors
     if ($request.name -ceq 'run_command') {
-        $guarded = @($request.guarded_patch_resources | Where-Object { $_ -is [string] -and $_ })
-        # Stop kubectl before the parent stops this worker, leaving time to return what kubectl printed.
+        # Stop the program before the parent stops this worker, leaving time to return what it printed.
         $commandTimeout = $request.timeout_sec - ((Get-FlintElapsedMs $scriptStarted) / 1000) - 5
         if ($commandTimeout -lt 1) { $commandTimeout = 1 }
-        $result = Invoke-FlintCommand $request.root $parsed $request.command_invocation $commandTimeout -SessionId $request.session_id -GuardedResources $guarded
+        $result = Invoke-FlintCommand $request.root $parsed $request.command_invocation $commandTimeout -SessionId $request.session_id -SignInPrompts @($request.sign_in_prompts | Where-Object { $_ -is [string] -and $_ }) -ReadOnly:([bool]$request.read_only)
     }
     elseif ($request.name -ceq 'azure_request') { $result = Invoke-FlintAzureHttpRequest $request.root $request.session_id $parsed $request.command_invocation $azureAccessToken $request.timeout_sec }
     elseif ($request.name -ceq 'search_text') { $result = Search-FlintText $request.root $request.session_id $parsed $request.protected_paths }
@@ -32,12 +33,12 @@ try {
 } catch {
     $result = @{ status = 'error'; exit_code = $null; output = $_.Exception.Message; retryable = $false; duration_ms = 0; failure = Get-FlintFailureDetails $null $_ }
 }
-# Tools that wait on kubectl or an HTTP request report that wait as duration_ms.
+# Tools that wait on a program or an HTTP request report that wait as duration_ms.
 $callMs = $result.duration_ms -as [long]
 $result = Protect-FlintValue $null $result
 Set-Content -LiteralPath $request.result_path -Value (ConvertTo-Json -InputObject $result -Depth 32 -Compress) -Encoding UTF8 -ErrorAction Stop
 # Standard output carries only these timings; the parent records them in the trajectory.
 $timing = [ordered]@{ load_ms = $loadMs; run_ms = Get-FlintElapsedMs $runStarted }
-# call_ms, the kubectl process or Azure HTTP request alone, is part of run_ms.
+# call_ms, the program or Azure HTTP request alone, is part of run_ms.
 if ($callMs -gt 0) { $timing.call_ms = $callMs }
 ConvertTo-Json -InputObject $timing -Compress

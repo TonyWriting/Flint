@@ -30,6 +30,8 @@ param($AgentPath, $TestRoot, $During)
 $ErrorActionPreference = 'Stop'
 if ($ExecutionContext.SessionState.LanguageMode -ne 'ConstrainedLanguage') { $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage' }
 . $AgentPath
+# Flint defines no programs itself; the fixture defines kubectl as the other suites do.
+function Get-FlintCoreCommandDirectory { return Join-Path (Split-Path $AgentPath -Parent) 'tests\fixtures\commands' }
 Set-Location -LiteralPath $TestRoot
 $script:TestRoot = $TestRoot
 $session = New-AgentSession -ConfigFile (Join-Path $TestRoot 'flint.ini') -MaxParallelTools 1 -PluginDirectory (Join-Path $TestRoot 'plugins')

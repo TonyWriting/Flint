@@ -1,63 +1,26 @@
 # Tools and permissions
 
-The model proposes tool calls, and Flint checks permissions before running them: reads and file writes inside the working directory run automatically, other changes need your approval, and credentials and Flint's own code are always protected. The decision depends only on the actual call; the model cannot declare a call read-only. Tools run with the arguments exactly as the model wrote them, and Flint does not rewrite them; a call whose arguments contain Flint's own API key or Azure token does not run. Credentials are still redacted on screen and in the trajectory. This page first explains how approval works, then which Kubernetes, Azure and local file calls run automatically.
+The model proposes tool calls, and Flint checks permissions before running them: reads and file writes inside the working directory run automatically, other changes need your approval, and credentials and Flint's own code are always protected. The decision depends only on the actual call; the model cannot declare a call read-only. Tools run with the arguments exactly as the model wrote them, and Flint does not rewrite them; a call whose arguments contain Flint's own API key or Azure token does not run. Credentials are still redacted on screen and in the trajectory. This page first explains how approval works, then which program, Azure and local file calls run automatically.
 
 ## Approval
 
 For a call outside automatic execution, Flint pauses, shows the purpose the model gave and the full command or HTTP request, then asks `y/n`. The purpose helps you understand the request; whether approval is needed is still decided by Flint from the actual call. When you answer `n`, the call does not run and the turn ends at once, returning to the input prompt; say what you want in your next message, and the model sees the refusal. Without an interactive terminal, calls that need approval do not run.
 
-An approval applies only to the exact same call: a kubectl command needs the same arguments in the same order, the same kubectl program path, and the same values of the `KUBECONFIG` and `KUBERNETES_MASTER` environment variables, and an Azure request needs the same account, tenant, method, URI and body. Flint does not check the contents of the kubeconfig file, so editing a context in it changes where an approved command runs. For a write outside the working directory, the approval covers the target directory, its files and subdirectories, but not neighboring directories. Approvals last only for this Flint run: they all end when Flint exits, and a session resumed with `-Resume` starts without approvals. An approved change never becomes a read-only rule, and it is not retried automatically when it fails.
+An approval applies only to the exact same call: a program call needs the same arguments in the same order, the same program path, and the same values of the environment variables its definition lists, such as `KUBECONFIG` for kubectl; an Azure request needs the same account, tenant, method, URI and body. Flint does not check the contents of the files those variables point to, so editing a context in a kubeconfig file changes where an approved command runs. For a write outside the working directory, the approval covers the target directory, its files and subdirectories, but not neighboring directories. Approvals last only for this Flint run: they all end when Flint exits, and a session resumed with `-Resume` starts without approvals. An approved change never becomes a read-only rule, and it is not retried automatically when it fails.
 
-## Kubernetes
+## Programs
 
-`run_command` currently runs only kubectl; other programs and shell commands are rejected. It uses `kubectl.exe` on PATH and the existing kubeconfig; cluster authentication comes from the kubeconfig and is unrelated to the Azure sign-in. Arguments are passed to kubectl literally, without a shell. Every request names `--context`, and requests for namespaced resources also name `--namespace`, so there is no need to switch the global context. Interactive `kubectl edit` is not available.
+`run_command` runs only the programs that installed [plugins](Plugins.md#programs) define; without such a plugin, the model has no `run_command`. Flint runs the program's native `.exe` from PATH and passes the arguments literally, without a shell; `.cmd` and `.bat` wrappers are not run, because `cmd.exe` would parse the arguments again. The program's own configuration, such as a kubeconfig, decides where it connects and how it authenticates, unrelated to the Azure sign-in.
 
-kubectl output is saved as a result file, like Azure responses (see [Saved results and asynchronous changes](#saved-results-and-asynchronous-changes)). A successful exit of a command that makes a change only means the change was submitted; confirm the actual state with another query.
+Calls that match one of the plugin's read-only rules run automatically; all others need approval. Flint checks that the rules are well formed, not what they allow, so the plugin decides which calls run without asking. A call that ran with approval may have changed something, so its result asks the model to check the actual state, even when the program exits successfully.
+
+Program output is saved as a result file, like Azure responses (see [Saved results and asynchronous changes](#saved-results-and-asynchronous-changes)).
 
 ### Interactive sign-in
 
-Some kubeconfigs get tokens from a credential plugin, which asks for a device code sign-in when the sign-in expires: it prints a web page to open and a code to enter, then waits. kubectl runs in a background process where nobody sees this prompt, so Flint stops kubectl as soon as it detects the prompt and asks in the terminal whether to sign in now. If you answer `y`, the plugin's sign-in prompt appears in the terminal, and after you finish signing in in the browser, Flint runs the command again. If you answer `n`, the turn ends at once.
+Some programs get tokens through a credential helper, which asks for a device code sign-in when the sign-in expires: it prints a web page to open and a code to enter, then waits. The program runs in a background process where nobody sees this prompt. When the program's definition names the prompt, Flint stops the program as soon as the prompt appears and asks in the terminal whether to sign in now. If you answer `y`, the sign-in prompt appears in the terminal, and after you finish signing in in the browser, Flint runs the command again. If you answer `n`, the turn ends at once.
 
-Only read-only commands are run again this way. A command that makes a change is never run again to sign in, since that would make the change twice; the model first reads the actual state, and that read asks you to sign in. `exec`, `attach`, `run`, `debug` and commands with `--` skip this detection, because programs in the container may print the same prompt.
-
-### Read-only rules
-
-kubectl commands that match a **read-only rule** run automatically; all others need approval. Rules come from two sources, loaded once at session start:
-
-- `tools/permissions/kubectl.json`: rules for standard resources that ship with Flint, including `get`/`describe` for Pods, Events, Deployments and others, `logs` for the recent log of a single Pod, and `config get-contexts`, `api-resources` and `explain`.
-- Rules in installed [plugins](Plugins.md): queries of the platform's custom resources (CRDs).
-
-Rules match by command structure: the command words come first, and the options after them can be in any order and can be written as `--name=value`. Every argument value must satisfy the rule; an unlisted or repeated option, or a missing required option, means no match. When `get` or `describe` queries several resource types at once (for example `pods,services`), each resource type needs a matching rule for the whole command to run automatically. The rule below allows querying Pods in namespace `ns` of `cluster`:
-
-```json
-{
-  "version": 1,
-  "executor": "kubectl",
-  "rules": [{
-    "command": ["get", "pods"],
-    "read_only": true,
-    "options": {
-      "--context": {"required": true, "values": ["cluster"]},
-      "--namespace": {"required": true, "values": ["ns"]}
-    }
-  }]
-}
-```
-
-`values` lists fixed values, `pattern` checks variable values with a regular expression, and `switch: true` marks a flag without a value; positional arguments after the command are limited by `positionals.max` and `positionals.pattern`. Every rule must state `read_only: true`.
-
-### Rule floor
-
-Every rule, whether from Flint or a plugin, must pass the same floor when it is loaded:
-
-- The command can only be `get <resource>`, `describe <resource>`, `explain`, `api-resources`, `version`, `logs`, `config get-contexts` or `config current-context`; `get` and `describe` must name one resource type.
-- The resource cannot be a Secret (`secret`, `secrets` or their API-group-qualified forms).
-- Options are limited to `--context`, `--namespace`, `--all-namespaces`, `--output`, `--selector`, `--field-selector`, `--request-timeout`, `--api-group`, `--api-version`, `--recursive`, `--namespaced`, `--client` and `--chunk-size`. Options that change the connection target, identity or mode of execution, such as `--raw`, `--kubeconfig`, `--server`, `--token`, `--as` and `--watch`, therefore cannot be allowed by any rule.
-- `get`, `describe`, `explain`, `api-resources` and `logs` rules must make `--context` required, so that a command never falls through to the current default cluster.
-- `logs` reads only the recent output of one named Pod: options are limited to `--context`, `--namespace`, `--container`, `--previous`, `--timestamps`, `--tail`, `--since` and `--request-timeout`; `--namespace` and `--tail` are required, `--tail` is at most 1,000 lines and `--since` at most 1 hour. Logs may contain business data; like other output, they are redacted for credentials before they are sent to the model.
-- A query across namespaces can only be `get`, must make both `--all-namespaces` and `--selector` required, and cannot also take `--namespace`. Finding which namespaces hold objects with a given label can run automatically; an unfiltered list of the whole cluster still needs approval.
-
-This floor means plugins can only widen the range of read-only queries, and commands that make changes are always approved one by one. The one other thing a plugin can do is list some resources as [guarded resources](Plugins.md#guarded-resources), which requires a stricter format for a `patch` to them.
+Only calls that match a read-only rule are run again this way. Any other call is never run again to sign in, since it could make a change twice; the model first reads the actual state, and that read asks you to sign in. Calls with `--` skip this detection: the arguments after it go to another program, such as one in a container, which may print the same prompt.
 
 ## Azure
 
@@ -77,7 +40,7 @@ The sign-in is not tied to a subscription: each request names the subscription i
 
 `Az.Accounts` must be trusted by device policy, for example WDAC allowing Microsoft-signed code, or AppLocker allowing the module's directory (`Install-Module Az.Accounts -Scope AllUsers` installs it under Program Files); otherwise Flint reports that the module `could not be loaded`.
 
-If the sign-in provider is missing or blocked by device policy, or the sign-in is cancelled, only the Azure tools are unavailable; the file and Kubernetes tools work as usual. When you do not need Azure, start with `-NoAzure` to skip sign-in. `/status` shows the Azure status, sign-in provider, account and tenant.
+If the sign-in provider is missing or blocked by device policy, or the sign-in is cancelled, only the Azure tools are unavailable; the file tools and programs work as usual. When you do not need Azure, start with `-NoAzure` to skip sign-in. `/status` shows the Azure status, sign-in provider, account and tenant.
 
 ### Requests that run automatically
 
@@ -87,7 +50,7 @@ GET requests run automatically. Among POST requests, only Resource Graph resourc
 
 ### Saved results and asynchronous changes
 
-Azure responses and kubectl output are redacted, then saved in full to `.flint/results/<session-id>/` in the working directory. Short results go to the model directly; for a longer result, the model first gets a preview of the beginning and reads the saved file with `read_file` and `search_text` when it needs details, without sending the request again. These files remain after Flint exits; you can clean them up yourself.
+Azure responses and program output are redacted, then saved in full to `.flint/results/<session-id>/` in the working directory. Short results go to the model directly; for a longer result, the model first gets a preview of the beginning and reads the saved file with `read_file` and `search_text` when it needs details, without sending the request again. These files remain after Flint exits; you can clean them up yourself.
 
 Azure may accept a change first and carry it out in the background. The tool then returns "in progress", and the model queries the operation status with GET; the change is complete only when the service reports success, and a reported failure or cancellation is returned as an error. Status queries never repeat the change; if the operation is still running when the tool time limit is reached, you can continue checking later with `/c`.
 
