@@ -1,18 +1,26 @@
 
 function ConvertTo-FlintCommandDefinition {
     param($Document, [string]$Source)
-    # A command definition names one program, the calls of it that run without approval, the environment variables
-    # that choose what it acts on, and the sign-in prompt it can print. Flint checks the structure only: whether a
-    # rule's calls really leave everything unchanged is for the definition's authors to decide.
+    # A command definition names one program, what it is for, the calls of it that run without approval, the
+    # environment variables that choose what it acts on, and the sign-in prompt it can print. Flint checks the structure
+    # only: whether a rule's calls really leave everything unchanged is for the definition's authors to decide.
     if ($Document -isnot [pscustomobject] -or
-        @($Document.PSObject.Properties.Name | Where-Object { $_ -cnotin @('version', 'executor', 'environment', 'sign_in_prompt', 'rules') }).Count -gt 0 -or
+        @($Document.PSObject.Properties.Name | Where-Object { $_ -cnotin @('version', 'executor', 'description', 'environment', 'sign_in_prompt', 'rules') }).Count -gt 0 -or
         $Document.version -ne 1 -or $Document.rules -isnot [array]) {
-        throw 'A command definition needs version 1, executor and rules, and can add environment and sign_in_prompt.'
+        throw 'A command definition needs version 1, executor and rules, and can add description, environment and sign_in_prompt.'
     }
     $executor = $Document.executor
     # azure and files name Flint's own approval lists.
     if ($executor -isnot [string] -or $executor -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or $executor -in @('azure', 'files')) {
         throw "executor must be a program name of 1 to 64 letters, digits, '.', '_' or '-', other than azure and files."
+    }
+    # The model reads the description next to the program name in run_command.
+    $description = ''
+    if ($null -ne $Document.description) {
+        if ($Document.description -isnot [string] -or [string]::IsNullOrWhiteSpace($Document.description) -or $Document.description.Length -gt 200 -or $Document.description -match '[\x00-\x1f\x7f]') {
+            throw 'description must be a single line of 1 to 200 characters.'
+        }
+        $description = $Document.description
     }
     $environment = @()
     if ($null -ne $Document.environment) {
@@ -66,7 +74,7 @@ function ConvertTo-FlintCommandDefinition {
         }
         $entries += @{ rule = $rule; source = $Source }
     }
-    return @{ executor = $executor; environment = $environment; sign_in_prompt = $prompt; rules = $entries; source = $Source }
+    return @{ executor = $executor; description = $description; environment = $environment; sign_in_prompt = $prompt; rules = $entries; source = $Source }
 }
 
 function Read-FlintCommandDefinitionFile {
@@ -86,7 +94,8 @@ function Get-FlintCoreCommandDirectory {
 function Get-FlintCommands {
     param([string]$CoreDirectory, $Plugins)
     # Flint can define programs in tools\commands. A plugin that defines the same program replaces that definition
-    # whole; plugins that define the same program share it, each adding its rules.
+    # whole; plugins that define the same program share it, each adding its rules. The first of them to describe the
+    # program describes it: the description says what the program is, and each plugin's guide says how it uses it.
     $commands = @{}
     if ($CoreDirectory -and (Test-Path -LiteralPath $CoreDirectory -PathType Container)) {
         foreach ($file in @(Get-ChildItem -LiteralPath $CoreDirectory -Filter '*.json' -File -ErrorAction Stop | Sort-Object Name)) {
@@ -100,6 +109,7 @@ function Get-FlintCommands {
             $command = $commands[$definition.executor]
             if (-not $command -or @($command.sources) -ccontains 'core') { $commands[$definition.executor] = New-FlintCommand $definition; continue }
             $command.rules += @($definition.rules)
+            if (-not $command.description) { $command.description = $definition.description }
             foreach ($name in $definition.environment) { if ($command.environment -notcontains $name) { $command.environment += $name } }
             if ($definition.sign_in_prompt) { $command.sign_in_prompts += $definition.sign_in_prompt }
             $command.sources += $definition.source
@@ -113,7 +123,7 @@ function New-FlintCommand {
     $prompts = @()
     if ($Definition.sign_in_prompt) { $prompts = @($Definition.sign_in_prompt) }
     return @{
-        executor = $Definition.executor; environment = @($Definition.environment); sign_in_prompts = $prompts
+        executor = $Definition.executor; description = [string]$Definition.description; environment = @($Definition.environment); sign_in_prompts = $prompts
         rules = @($Definition.rules); sources = @($Definition.source)
     }
 }

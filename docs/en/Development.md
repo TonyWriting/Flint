@@ -18,7 +18,7 @@ Flint has three parts: the entry script, the runtime and the model tools. `lib/`
 
 To decide where code belongs, look at what it is responsible for: Windows process argument escaping belongs in `lib/Runtime.ps1`, Azure token acquisition in `tools/azure/Auth.ps1`, and running a program in `tools/Commands.ps1`. Code specific to one tool stays in that tool's directory, even when it is called from several places.
 
-`run_command` does not depend on any particular program. Each program comes from a definition, in a plugin or in `tools/commands/`, that names the executable, its read-only rules, the environment variables that belong to an approval and its sign-in prompt. `lib/Permissions.ps1` reads and merges the definitions and matches calls against the rules, `tools/Registry.ps1` offers the defined programs to the model, and `tools/Commands.ps1` runs them. A new program therefore needs only a definition, not code.
+`run_command` does not depend on any particular program. Each program comes from a definition, in a plugin or in `tools/commands/`, that names the executable, a description for the model, its read-only rules, the environment variables that belong to an approval and its sign-in prompt. `lib/Permissions.ps1` reads and merges the definitions and matches calls against the rules, `tools/Registry.ps1` offers the defined programs to the model, and `tools/Commands.ps1` runs them. A new program therefore needs only a definition, not code.
 
 ## Running tests
 

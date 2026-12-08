@@ -40,7 +40,7 @@ example/
 
 ## 模型如何使用插件
 
-会话启动时，Flint 在固定的系统提示之后列出已加载插件的名称、版本、`summary`、指南路径和提供的程序。一个会话内这段内容保持不变，因此不影响 prompt cache。
+会话启动时，Flint 在固定的系统提示之后列出已加载插件的名称、版本、`summary`、指南路径和提供的程序，`run_command` 则列出每个程序和它的 `description`。一个会话内这段内容保持不变，因此不影响 prompt cache。
 
 模型处理某个插件领域的问题时，先用 `read_file` 读指南，再按指南操作。指南是用户安装的参考资料，模型遵循其中的流程；指南不能越过 Flint 的规则和审批。
 
@@ -54,6 +54,7 @@ example/
 {
   "version": 1,
   "executor": "kubectl",
+  "description": "Kubernetes command-line tool.",
   "environment": ["KUBECONFIG", "KUBERNETES_MASTER"],
   "sign_in_prompt": "(?i)\\bopen the page\\s+https://\\S+\\s+and enter the code\\s+\\S+",
   "rules": [{
@@ -73,6 +74,7 @@ example/
 |---|---|
 | `version` | 格式版本，当前为 `1`。 |
 | `executor` | 模型使用的程序名，例如 `kubectl`。Flint 运行 PATH 中同名的原生 `.exe`。`azure` 和 `files` 是保留名称。 |
+| `description` | 可选，一行 1～200 个字符，说明这是什么程序，在 `run_command` 中显示在程序名旁边给模型看。怎样使用它写在指南里。 |
 | `environment` | 可选，最多 16 个决定程序作用对象的环境变量，例如它的配置文件。审批时会显示这些变量的值，它们是批准的一部分（见[审批](ToolPermissions.md#审批)），也会记入轨迹，因此像凭据的名称（例如 `GITHUB_TOKEN`）会被拒绝。 |
 | `sign_in_prompt` | 可选，程序可能打印的交互式登录提示的正则表达式，Flint 据此提供登录（见[交互式登录](ToolPermissions.md#交互式登录)）。 |
 | `rules` | 只读规则：无需审批的调用。列表为空时，每次调用都需要审批。 |
@@ -81,7 +83,7 @@ example/
 
 **哪些调用无需审批由插件决定。** Flint 检查定义的格式，不判断规则放行的内容：如果一条规则匹配到会修改状态的调用，这个调用也会不经询问直接执行。只为从不修改任何东西的调用写规则，并给每个选项写固定值或范围很窄的正则。会运行其他程序、读取本地文件、改变目标或身份、写文件的选项不要放进规则，例如 kubectl 的 `--raw`、`--kubeconfig`、`--server`、`--token`、`--as`。审查一个插件的规则，就是审查 Flint 可以不经询问做哪些事。
 
-**Flint 自己定义的程序。** Flint 也可以用同样的格式在 `tools/commands/` 中定义程序，目前没有定义任何程序。插件定义了同名程序时，插件的定义整体替换 Flint 的定义。几个插件定义同一个程序时，它们共用这个程序，各自补充规则、环境变量和登录提示。`/status` 显示每个程序的定义来自哪里。
+**Flint 自己定义的程序。** Flint 也可以用同样的格式在 `tools/commands/` 中定义程序，目前没有定义任何程序。插件定义了同名程序时，插件的定义整体替换 Flint 的定义。几个插件定义同一个程序时，它们共用这个程序，各自补充规则、环境变量和登录提示，程序的说明取按名称排在最前、写了 `description` 的插件。`/status` 显示每个程序的定义来自哪里。
 
 ## 校验
 

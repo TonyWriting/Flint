@@ -77,21 +77,25 @@ try {
     Assert-True ((Invoke-WidgetCommand $patch).status -eq 'ok' -and $Executions -eq ($count + 1)) 'Run a change after exact approval.'
     $script:Consent = 'n'
 
-    # Plugins that define the same program share it: each adds its rules, variables and sign-in prompt. A program named
-    # keys must not hide the Keys property of the table that holds the programs.
+    # Plugins that define the same program share it: each adds its rules, variables and sign-in prompt, and the first to
+    # describe it describes it. A program named keys must not hide the Keys property of the table that holds the programs.
     $shared = Join-Path $TestRoot 'shared-plugins'
-    $null = New-TestPlugin (Join-Path $shared 'example')
-    $second = New-TestPlugin (Join-Path $shared 'second') -Name 'second' -Manifest @{ commands = @('permissions/kubectl.json', 'permissions/keys.json') }
-    Set-Content -LiteralPath (Join-Path $second 'permissions\kubectl.json') -Encoding UTF8 -Value '{"version":1,"executor":"kubectl","environment":["KUBECONFIG"],"sign_in_prompt":"(?i)enter the code \\S+","rules":[{"command":["get","gadgets.example.io"],"read_only":true,"options":{}}]}'
+    $null = New-TestPlugin (Join-Path $shared 'example') -Description 'Kubernetes command-line tool.'
+    $second = New-TestPlugin (Join-Path $shared 'second') -Name 'second' -Manifest @{ commands = @('permissions/kubectl.json', 'permissions/keys.json', 'permissions/helm.json') }
+    Set-Content -LiteralPath (Join-Path $second 'permissions\kubectl.json') -Encoding UTF8 -Value '{"version":1,"executor":"kubectl","description":"Kubernetes CLI for gadgets.","environment":["KUBECONFIG"],"sign_in_prompt":"(?i)enter the code \\S+","rules":[{"command":["get","gadgets.example.io"],"read_only":true,"options":{}}]}'
     Set-Content -LiteralPath (Join-Path $second 'permissions\keys.json') -Encoding UTF8 -Value '{"version":1,"executor":"keys","rules":[]}'
+    Set-Content -LiteralPath (Join-Path $second 'permissions\helm.json') -Encoding UTF8 -Value '{"version":1,"executor":"helm","description":"Kubernetes package manager.","rules":[]}'
     Push-Location -LiteralPath $WorkRoot
     try { $both = New-AgentSession -ConfigFile (Join-Path $TestRoot 'flint.ini') -PluginDirectory $shared } finally { Pop-Location }
     Assert-True ((@($both.Commands.kubectl.sources) -join ',') -ceq 'plugin:example,plugin:second' -and @($both.Commands.kubectl.rules).Count -eq 3 -and
         (@($both.Commands.kubectl.environment) -join ',') -ceq 'KUBECONFIG') 'Share a program that two plugins define.'
     Assert-True ((@(Get-FlintSignInPrompts $both kubectl) -join '|') -ceq '(?i)enter the code \S+' -and @(Get-FlintSignInPrompts $both keys).Count -eq 0) 'Watch for the sign-in prompts the plugins name.'
     $runTool = @($both.Tools | Where-Object { $_.name -ceq 'run_command' })[0]
-    Assert-True ((@($runTool.parameters.properties.executor.enum) -join ',') -ceq 'keys,kubectl' -and $both.Approvals.ContainsKey('keys') -and
-        $both.Instructions.Contains('  Commands: kubectl, keys') -and (Format-FlintSessionCommands $both) -ceq 'keys from plugin second; kubectl from plugin example, plugin second') 'Offer every program the plugins define.'
+    Assert-True ((@($runTool.parameters.properties.executor.enum) -join ',') -ceq 'helm,keys,kubectl' -and $both.Approvals.ContainsKey('keys') -and
+        $both.Instructions.Contains('  Commands: kubectl, keys, helm') -and
+        (Format-FlintSessionCommands $both) -ceq 'helm from plugin second; keys from plugin second; kubectl from plugin example, plugin second') 'Offer every program the plugins define.'
+    # A program without a description is still offered; a shared one keeps the first plugin's description.
+    Assert-True ($runTool.parameters.properties.executor.description -ceq ('Program to run, as named by an installed plugin.' + "`n" + 'helm: Kubernetes package manager.' + "`n" + 'kubectl: Kubernetes command-line tool.')) ('Describe each program next to its name: ' + $runTool.parameters.properties.executor.description)
     $keysCall = @{ name = 'run_command'; arguments = ConvertTo-Json -Compress @{ executor = 'keys'; arguments = @('list'); purpose = 'List the keys.' } }
     Assert-True ($null -eq (Get-FlintParallelCall $both $keysCall) -and (ConvertTo-FlintToolArguments run_command $keysCall.arguments @($both.Commands.PSBase.Keys)).executor -ceq 'keys') 'Accept a program named keys.'
     # The worker gets the sign-in prompt and whether the call is read-only, outside the approval signature.

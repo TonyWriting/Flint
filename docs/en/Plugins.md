@@ -40,7 +40,7 @@ example/
 
 ## How the model uses plugins
 
-At session start, Flint lists the name, version, `summary`, guide path and programs of each loaded plugin after the fixed system prompt. This text stays the same within a session, so it does not affect the prompt cache.
+At session start, Flint lists the name, version, `summary`, guide path and programs of each loaded plugin after the fixed system prompt, and `run_command` lists each program with its `description`. This text stays the same within a session, so it does not affect the prompt cache.
 
 When the model handles a question in a plugin's domain, it first reads the guide with `read_file`, then follows it. The guide is reference material installed by the user: the model follows its procedures, but the guide cannot override Flint's rules or approvals.
 
@@ -54,6 +54,7 @@ A program definition names one program, the calls of it that run without approva
 {
   "version": 1,
   "executor": "kubectl",
+  "description": "Kubernetes command-line tool.",
   "environment": ["KUBECONFIG", "KUBERNETES_MASTER"],
   "sign_in_prompt": "(?i)\\bopen the page\\s+https://\\S+\\s+and enter the code\\s+\\S+",
   "rules": [{
@@ -73,6 +74,7 @@ A program definition names one program, the calls of it that run without approva
 |---|---|
 | `version` | Format version, currently `1`. |
 | `executor` | The program name the model uses, such as `kubectl`. Flint runs the native `.exe` of that name on PATH. `azure` and `files` are reserved. |
+| `description` | Optional, one line of 1 to 200 characters that says what the program is, shown to the model next to its name in `run_command`. How to use it belongs in the guide. |
 | `environment` | Optional, at most 16 environment variables that choose what the program acts on, such as its configuration file. Their values are shown at approval, belong to it (see [Approval](ToolPermissions.md#approval)) and are recorded in the trajectory, so a name that looks like a credential, such as `GITHUB_TOKEN`, is refused. |
 | `sign_in_prompt` | Optional regular expression for the interactive sign-in prompt the program can print, so that Flint can offer the sign-in (see [Interactive sign-in](ToolPermissions.md#interactive-sign-in)). |
 | `rules` | Read-only rules: the calls that run without approval. With an empty list, every call needs approval. |
@@ -81,7 +83,7 @@ A rule matches by command structure: the words in `command` come first, and the 
 
 **The plugin decides what runs without approval.** Flint checks that a definition is well formed, not what its rules allow: a rule that matches a call that changes something lets that call run without asking. Write rules only for calls that never change anything, and give each option fixed values or a narrow pattern. Leave out options that run another program, read local files, change the target or identity, or write files, such as kubectl's `--raw`, `--kubeconfig`, `--server`, `--token` and `--as`. Reviewing a plugin's rules is reviewing what Flint may do without asking.
 
-**Programs Flint defines.** Flint can define programs itself, in the same format in `tools/commands/`; it currently defines none. When a plugin defines a program of the same name, the plugin's definition replaces Flint's whole. When several plugins define the same program, they share it: each adds its rules, environment variables and sign-in prompt. `/status` shows where each program's definition comes from.
+**Programs Flint defines.** Flint can define programs itself, in the same format in `tools/commands/`; it currently defines none. When a plugin defines a program of the same name, the plugin's definition replaces Flint's whole. When several plugins define the same program, they share it: each adds its rules, environment variables and sign-in prompt, and the first plugin by name that gives a description describes it. `/status` shows where each program's definition comes from.
 
 ## Validation
 

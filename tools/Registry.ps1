@@ -1,5 +1,5 @@
 function Get-AgentTools {
-    param([string[]]$Executors = @())
+    param([string[]]$Executors = @(), [hashtable]$ExecutorDescriptions = @{})
     $descriptions = [ordered]@{
         read_file = 'Read a local text-file page; saved Azure responses use path=result_path without repeating HTTP. Returns at most 32768 UTF-16 characters; when truncated, continue with next_line/next_column. Large-file reads normalize line endings to LF. Files inside the Flint installation, including .git and .flint, and this session''s results are readable; flint.ini and credential files never are. Other internal-path protections apply; symlinks and junctions are rejected. Output is redacted. For part of a JSON file, such as a saved command or Azure result, use json_path instead of searching for line numbers.'
         list_files = 'List one directory in name order, up to 200 entries per page. When truncated, continue with next_offset using the same path and name_filter. Directory names end with /. Listing is not recursive; directory changes can shift offsets. Directories inside the Flint installation are allowed, except credential directories such as .ssh.'
@@ -51,13 +51,18 @@ function Get-AgentTools {
     }
     # run_command runs the programs that installed plugins define, so a session without them has no such tool.
     if (@($Executors).Count -gt 0) {
+        # Each program's description tells the model what it is for before it reads a guide.
+        $executorDescription = 'Program to run, as named by an installed plugin.'
+        foreach ($executor in @($Executors)) {
+            if ($ExecutorDescriptions[$executor]) { $executorDescription += "`n" + $executor + ': ' + $ExecutorDescriptions[$executor] }
+        }
         [ordered]@{
             type = 'function'; name = 'run_command'; strict = $true
             description = 'Run a command-line program that an installed plugin provides, with literal arguments and no shell. Read the plugin guide before using its programs. Calls that match the plugin''s read-only rules run automatically; other calls require exact session approval and may change state: read actual state afterwards, because exit code 0 only confirms the command completed. Nonempty output is saved at result_path and returned whole up to 16384 characters, otherwise as a preview with preview_truncated; stderr_result_path holds separate warnings/errors when present. capture_incomplete means capture stopped early: narrow the query. Use read_file, with json_path for part of saved JSON, or search_text for saved results, and azure_request for Azure ARM.'
             parameters = [ordered]@{
                 type = 'object'; additionalProperties = $false; required = @('executor', 'arguments', 'purpose')
                 properties = [ordered]@{
-                    executor = [ordered]@{ type = 'string'; enum = @($Executors); description = 'Program to run, as named by an installed plugin.' }
+                    executor = [ordered]@{ type = 'string'; enum = @($Executors); description = $executorDescription }
                     purpose = [ordered]@{ type = 'string'; minLength = 1; maxLength = 1000; description = 'Single-line explanation in the user language of the target and expected effect or uncertainty, shown before approval.' }
                     arguments = [ordered]@{ type = 'array'; items = [ordered]@{ type = 'string' }; minItems = 1; maxItems = 128; description = 'Literal tokens after the program name, in order: subcommand words first, then options and their values. Use full option names and explicit targets.' }
                 }

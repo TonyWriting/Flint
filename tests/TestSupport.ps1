@@ -76,7 +76,7 @@ function New-TestRule {
 }
 
 function New-TestPlugin {
-    param([string]$Path, [string]$Name = 'example', [string]$Version = '1.0.0', [hashtable]$Manifest = @{}, [object[]]$Rules)
+    param([string]$Path, [string]$Name = 'example', [string]$Version = '1.0.0', [hashtable]$Manifest = @{}, [object[]]$Rules, [string]$Description)
     # A complete fictional plugin; callers override manifest fields or rules to build invalid variants.
     foreach ($directory in @($Path, (Join-Path $Path 'permissions'), (Join-Path $Path 'docs'))) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
     Set-Content -LiteralPath (Join-Path $Path 'guide.md') -Encoding UTF8 -Value @('# Example guide', '', 'Widgets are reconciled by the example controller. Read a widget before patching its spec.')
@@ -84,6 +84,7 @@ function New-TestPlugin {
     Set-Content -LiteralPath (Join-Path $Path 'docs\widgets.md') -Encoding UTF8 -Value @('# Widgets', '', '## Status', 'Ready widgets report Available.')
     if ($null -eq $Rules) { $Rules = @((New-TestRule @('get', 'widgets.example.io')), (New-TestRule @('describe', 'widgets.example.io'))) }
     $document = [ordered]@{ version = 1; executor = 'kubectl'; rules = @($Rules) }
+    if ($Description) { $document.description = $Description }
     Set-Content -LiteralPath (Join-Path $Path 'permissions\kubectl.json') -Encoding UTF8 -Value (ConvertTo-Json -InputObject $document -Depth 10)
     $manifestDocument = [ordered]@{
         schema_version = 1; name = $Name; version = $Version; summary = 'Fictional widgets used by offline tests.'

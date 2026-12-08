@@ -18,7 +18,7 @@ Flint 由入口脚本、运行机制和模型工具三部分组成。`lib/` 是 
 
 判断代码归属时看它负责什么：Windows 进程参数转义属于 `lib/Runtime.ps1`，Azure token 获取属于 `tools/azure/Auth.ps1`，运行程序属于 `tools/Commands.ps1`。工具专用的代码即使被多处调用，也放在对应的工具目录。
 
-`run_command` 不依赖任何具体程序。每个程序来自一份定义，放在插件里或 `tools/commands/` 中，写明可执行文件、只读规则、属于审批的环境变量和登录提示。`lib/Permissions.ps1` 读取并合并这些定义、按规则匹配调用，`tools/Registry.ps1` 把定义的程序提供给模型，`tools/Commands.ps1` 负责运行。因此新增一个程序只需要一份定义，不需要写代码。
+`run_command` 不依赖任何具体程序。每个程序来自一份定义，放在插件里或 `tools/commands/` 中，写明可执行文件、给模型看的说明、只读规则、属于审批的环境变量和登录提示。`lib/Permissions.ps1` 读取并合并这些定义、按规则匹配调用，`tools/Registry.ps1` 把定义的程序提供给模型，`tools/Commands.ps1` 负责运行。因此新增一个程序只需要一份定义，不需要写代码。
 
 ## 运行测试
 

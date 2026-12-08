@@ -47,6 +47,8 @@ function New-AgentSession {
     $executors = @($commands.PSBase.Keys | Sort-Object)
     $approvals = @{ azure = @(); files = @() }
     foreach ($executor in $executors) { $approvals[$executor] = @() }
+    $executorDescriptions = @{}
+    foreach ($executor in $executors) { $executorDescriptions[$executor] = $commands[$executor].description }
     if (-not $TrajectoryDirectory) { $TrajectoryDirectory = Join-Path $root.FullName '.flint\trajectories' }
     $logDirectory = New-Item -ItemType Directory -Path $TrajectoryDirectory -Force -ErrorAction Stop
     Assert-FlintNoLinkInPath $logDirectory.FullName 'TrajectoryDirectory must be a filesystem directory without junctions or symlinks.'
@@ -66,7 +68,7 @@ function New-AgentSession {
         Id = $id; Started = $started; Root = $root.FullName
         Model = $config.Model; Effort = $config.Effort
         ApiKey = $config.ApiKey; ApiKeyHelp = $config.ApiKeyHelp; ApiEndpoint = $config.ApiEndpoint
-        History = @(); Tools = @(Get-AgentTools -Executors $executors); Instructions = Get-FlintInstructions -Plugins @($plugins.loaded)
+        History = @(); Tools = @(Get-AgentTools -Executors $executors -ExecutorDescriptions $executorDescriptions); Instructions = Get-FlintInstructions -Plugins @($plugins.loaded)
         TrajectoryPath = $logPath; EventSequence = $sequence; LogFailed = $false
         EntryPath = Join-Path $installRoot 'agent.ps1'
         ResumeReady = $false; ResumedFrom = $resumedFrom
