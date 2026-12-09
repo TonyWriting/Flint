@@ -59,7 +59,7 @@ function Get-FlintResultPreview {
 }
 
 function Save-FlintResult {
-    param([hashtable]$Session, [AllowEmptyString()][string]$Content, [switch]$Kubernetes)
+    param([hashtable]$Session, [AllowEmptyString()][string]$Content, [switch]$CommandOutput)
     $directory = Get-FlintResultDirectory $Session.Root $Session.Id
     $id = [guid]::NewGuid().ToString('N')
     $format = 'text'; $extension = '.txt'; $decoded = $null; $itemCount = $null; $nextLink = $null
@@ -75,9 +75,10 @@ function Save-FlintResult {
         Assert-FlintResultJsonDepth $decoded
         $safe = Protect-FlintValue $Session $decoded -Untrusted
         $text = ConvertTo-Json -InputObject $safe -Depth 100
-        # kubectl prints indented JSON. When redaction changes nothing, its own text is saved line for line, so values
-        # keep kubectl's spelling and line numbers match what it printed. Text with duplicate keys is never reused.
-        if ($Kubernetes) {
+        # Programs such as kubectl print indented JSON. When redaction changes nothing, the program's own text is saved
+        # line for line, so values keep its spelling and line numbers match what it printed. Text with duplicate keys
+        # is never reused.
+        if ($CommandOutput) {
             $decodedJson = ConvertTo-Json -InputObject $decoded -Depth 100 -Compress
             if ((ConvertTo-Json -InputObject $safe -Depth 100 -Compress) -ceq $decodedJson -and (Test-FlintJsonKeysKept $Content $decodedJson)) { $text = $Content }
         }
@@ -103,7 +104,8 @@ function Save-FlintResult {
         item_count = $itemCount; next_link = $nextLink
         output = $preview; preview_truncated = ($preview.Length -lt $text.Length)
     }
-    if ($Kubernetes -and $format -eq 'json' -and $safe -isnot [array]) {
+    # A list in the Kubernetes form keeps its entries under items and the next page's token under metadata.continue.
+    if ($CommandOutput -and $format -eq 'json' -and $safe -isnot [array]) {
         if ($safe.items -is [array]) { $result.item_count = $safe.items.Count }
         $result.next_continue = $null
         if ($safe.metadata.continue -is [string]) { $result.next_continue = $safe.metadata.continue }

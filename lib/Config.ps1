@@ -12,6 +12,9 @@ function Get-FlintInstructions {
     foreach ($plugin in $installed) {
         $lines += ('- ' + $plugin.name + ' ' + $plugin.version + ': ' + $plugin.summary)
         $lines += ('  Guide: ' + $plugin.guide)
+        # run_command runs these programs; the guide says how to use them.
+        $names = @(@($plugin.commands) | Where-Object { $_ } | ForEach-Object { $_.executor })
+        if ($names.Count -gt 0) { $lines += ('  Commands: ' + ($names -join ', ')) }
     }
     return $text + [Environment]::NewLine + ($lines -join [Environment]::NewLine)
 }

@@ -1,6 +1,8 @@
 {
   "version": 1,
   "executor": "kubectl",
+  "environment": ["KUBECONFIG", "KUBERNETES_MASTER"],
+  "sign_in_prompt": "(?i)\\bopen the page\\s+https://\\S+\\s+and enter the code\\s+\\S+",
   "rules": [
     {
       "command": [

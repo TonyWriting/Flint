@@ -11,14 +11,14 @@ Flint has three parts: the entry script, the runtime and the model tools. `lib/`
 | `lib/Plugins.ps1`, `lib/Setup.ps1` | Plugin validation and loading; setup folder validation and `-Setup`. |
 | `tools/Registry.ps1` | Model tool names, parameter schemas, usage notes and argument validation. |
 | `tools/Files.ps1`, `Reading.ps1`, `Searching.ps1` | File operations, paged reads and text search. |
-| `tools/Commands.ps1`, `tools/permissions/` | kubectl execution, change constraints for guarded resources, and the standard Kubernetes read-only rules. |
+| `tools/Commands.ps1` | Running the programs that plugins define: finding the executable, passing literal arguments, sign-in detection and saving the output. Programs that Flint itself defines would go in `tools/commands/`; it defines none. |
 | `tools/azure/` | Azure authentication, authorization and ARM requests. |
 | `tools/Worker.ps1` | Entry point of the tool subprocess; validates the request and dispatches it to the tool. `read_file` and `search_text` on a file of at most 8 MiB, the `json_path` limit, run directly in the main process without a subprocess; larger files and directory listings have no upper bound on their work, so they still run in a subprocess, within the tool time limit and stoppable at once. |
 | `tests/` | Offline tests, organized like the code. |
 
-To decide where code belongs, look at what it is responsible for: Windows process argument escaping belongs in `lib/Runtime.ps1`, Azure token acquisition in `tools/azure/Auth.ps1`, and kubectl argument constraints in `tools/Commands.ps1`. Code specific to one tool stays in that tool's directory, even when it is called from several places.
+To decide where code belongs, look at what it is responsible for: Windows process argument escaping belongs in `lib/Runtime.ps1`, Azure token acquisition in `tools/azure/Auth.ps1`, and running a program in `tools/Commands.ps1`. Code specific to one tool stays in that tool's directory, even when it is called from several places.
 
-`run_command` is organized by executor: each call names the program to run, and read-only rules and session approvals are kept per executor; this part, in `lib/Permissions.ps1`, does not depend on any particular program. kubectl is currently the only executor. Finding the program, argument constraints, sign-in detection, and splitting a read of several resource types to match rules are all implemented for kubectl in `tools/Commands.ps1`, and the plugin manifest has only a `kubectl` entry. To add an executor, allow the new `executor` value in `tools/Registry.ps1`, implement these parts for the new program, and provide its own read-only rules file.
+`run_command` does not depend on any particular program. Each program comes from a definition, in a plugin or in `tools/commands/`, that names the executable, a description for the model, its read-only rules, the environment variables that belong to an approval and its sign-in prompt. `lib/Permissions.ps1` reads and merges the definitions and matches calls against the rules, `tools/Registry.ps1` offers the defined programs to the model, and `tools/Commands.ps1` runs them. A new program therefore needs only a definition, not code.
 
 ## Running tests
 
@@ -31,7 +31,7 @@ powershell.exe -NoProfile -NonInteractive -File .\tests\Run.Tests.ps1
 powershell.exe -NoProfile -NonInteractive -File .\tests\Run.Tests.ps1 -Filter 'tools\azure\*'
 ```
 
-`Run.Tests.ps1` finds every `*.Tests.ps1` under `tests\`, so a new suite only needs to go in the matching directory. Each suite runs in its own Windows PowerShell 5.1 process under ConstrainedLanguage, with temporary directories and mocked model, Azure and kubectl, so it needs no real keys and no network. The device's own execution policy and a real Azure sign-in still need to be verified in the target environment.
+`Run.Tests.ps1` finds every `*.Tests.ps1` under `tests\`, so a new suite only needs to go in the matching directory. Each suite runs in its own Windows PowerShell 5.1 process under ConstrainedLanguage, with temporary directories and mocked model, Azure and programs, so it needs no real keys and no network. The suites define kubectl in `tests/fixtures/commands/` the way Flint would define a program itself. The device's own execution policy and a real Azure sign-in still need to be verified in the target environment.
 
 ## Manual preview
 

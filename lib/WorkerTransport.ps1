@@ -1,5 +1,5 @@
 function New-FlintWorkerRequest {
-    param([hashtable]$Session, [string]$Name, $ToolArguments, [double]$TimeoutSec = 0, $CommandInvocation, [string]$WriteDirectory, [string]$AzureAccessToken)
+    param([hashtable]$Session, [string]$Name, $ToolArguments, [double]$TimeoutSec = 0, $CommandInvocation, [string]$WriteDirectory, [string]$AzureAccessToken, [switch]$ReadOnly)
     if ($TimeoutSec -le 0) { $TimeoutSec = $Session.ToolTimeoutSec }
     $requestPath = Join-Path $env:TEMP ('flint-tool-' + [guid]::NewGuid().ToString('N') + '.json')
     $resultPath = $requestPath + '.result'
@@ -10,9 +10,10 @@ function New-FlintWorkerRequest {
             timeout_sec = $TimeoutSec; result_path = $resultPath
             command_invocation = $CommandInvocation
             write_directory = $WriteDirectory
-            # The worker re-checks command shape against the guarded resources loaded for this session.
-            guarded_patch_resources = @($Session.GuardedPatchResources)
+            # A command's sign-in prompts come from its definition; a call outside the read-only rules may change state.
+            sign_in_prompts = @(); read_only = [bool]$ReadOnly
         }
+        if ($Name -ceq 'run_command' -and $CommandInvocation) { $request.sign_in_prompts = @(Get-FlintSignInPrompts $Session ([string]$CommandInvocation.executor)) }
         Set-Content -LiteralPath $requestPath -Value (ConvertTo-Json -InputObject $request -Depth 32 -Compress) -Encoding UTF8 -ErrorAction Stop
         # All command-line values are harness-owned paths, never model-generated commands.
         foreach ($path in @($Session.WorkerPath, $requestPath)) {
@@ -64,7 +65,7 @@ function Read-FlintWorkerResult {
 }
 
 function Invoke-FlintWorker {
-    param([hashtable]$Session, [string]$Name, $ToolArguments, [double]$TimeoutSec = 0, $CommandInvocation, [string]$WriteDirectory, [string]$AzureAccessToken)
+    param([hashtable]$Session, [string]$Name, $ToolArguments, [double]$TimeoutSec = 0, $CommandInvocation, [string]$WriteDirectory, [string]$AzureAccessToken, [switch]$ReadOnly)
     $worker = $null
     try {
         $worker = New-FlintWorkerRequest @PSBoundParameters
@@ -75,7 +76,7 @@ function Invoke-FlintWorker {
 }
 
 function Start-FlintWorker {
-    param([hashtable]$Session, [string]$Name, $ToolArguments, [double]$TimeoutSec, $CommandInvocation, [string]$AzureAccessToken)
+    param([hashtable]$Session, [string]$Name, $ToolArguments, [double]$TimeoutSec, $CommandInvocation, [string]$AzureAccessToken, [switch]$ReadOnly)
     $worker = $null; $ready = $false
     try {
         $worker = New-FlintWorkerRequest @PSBoundParameters

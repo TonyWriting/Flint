@@ -22,7 +22,7 @@ function Test-FlintInProcessTool {
     param([hashtable]$Session, [string]$Name, $ToolArguments)
     # Reading or searching one file of at most 8 MiB is short work, and the main process has the tool scripts loaded,
     # so it skips the cost of starting a worker, 2 to 6 seconds on a slow machine. A json_path read parses the file
-    # with a single cmdlet, about 20 ms for a 700 KB kubectl result and about 2 seconds near 8 MiB. A page or a search
+    # with a single cmdlet, about 20 ms for a 700 KB command result and about 2 seconds near 8 MiB. A page or a search
     # reads lines in blocks and calls a function only for the lines it returns: about 0.1 s for a 1 MiB file, and
     # about 1 second to search all of an 8 MiB file. Listings and larger files stay in workers, which have a time
     # budget and stop at once.
@@ -51,13 +51,13 @@ function Invoke-FlintInProcessTool {
 
 function Invoke-FlintCommandSignIn {
     param([hashtable]$Session, $Invocation)
-    # Runs the original read in the foreground: kubectl chooses the credentials as usual, and its credential plugin
-    # prints the sign-in instructions in this terminal. Its output is discarded; the caller runs the read again.
+    # Runs the original read in the foreground: the program chooses the credentials as usual and prints the sign-in
+    # instructions in this terminal. Its output is discarded; the caller runs the read again.
     Write-Host 'Follow the sign-in instructions below. Press s to cancel.' -ForegroundColor Yellow
     $arguments = @(foreach ($value in $Invocation.arguments) { ConvertTo-FlintNativeArgument $value })
     $state = @{ process = $null }
     try {
-        # kubectl and its credential plugin must not inherit Flint's own credentials.
+        # The program and its credential helpers must not inherit Flint's own credentials.
         $savedEnvironment = @{}
         Hide-FlintAzureSecretEnvironment $savedEnvironment
         try {
@@ -84,7 +84,7 @@ function Invoke-AgentTool {
     $parsed = $null
     Write-FlintEvent $Session 'tool_started' @{ call_id = $CallId; name = $Name; arguments = $Arguments }
     try {
-        $parsed = ConvertTo-FlintToolArguments $Name $Arguments
+        $parsed = ConvertTo-FlintToolArguments $Name $Arguments @($Session.Commands.PSBase.Keys)
         if (Test-FlintUnsafeArguments $Session $Arguments) {
             throw 'Tool arguments contain one of Flint''s own credentials or terminal control characters. No action was taken.'
         }
@@ -123,19 +123,19 @@ function Invoke-AgentTool {
             } elseif (Test-FlintInProcessTool $Session $Name $parsed) {
                 $result = Invoke-FlintInProcessTool $Session $Name $parsed
             } else {
-                $result = Invoke-FlintWorker $Session $Name $parsed -TimeoutSec $remaining -CommandInvocation $invocation -WriteDirectory $permission.directory
+                $result = Invoke-FlintWorker $Session $Name $parsed -TimeoutSec $remaining -CommandInvocation $invocation -WriteDirectory $permission.directory -ReadOnly:([bool]$permission.read_only)
             }
             if ($Name -ceq 'run_command' -and $result.status -eq 'sign_in_required') {
-                $prefix = 'kubectl stopped at an interactive sign-in prompt from its kubeconfig credential plugin. '
-                if ($signInTried) { $result.output = $prefix + 'It asked again after the sign-in attempt, so the sign-in did not take effect. Ask the user to sign in by running the kubectl command in a terminal, then retry.'; break }
+                $prefix = $invocation.executor + ' stopped at an interactive sign-in prompt. '
+                if ($signInTried) { $result.output = $prefix + 'It asked again after the sign-in attempt, so the sign-in did not take effect. Ask the user to sign in by running the ' + $invocation.executor + ' command in a terminal, then retry.'; break }
                 $signInTried = $true
                 # Running a change again to sign in would change twice; a read of the actual state offers the sign-in.
                 if (-not $permission.read_only) { $result.output = $prefix + 'The change was most likely not sent. Read the actual state first: Flint offers the user the sign-in on that read. Then submit the change again if it is still needed.'; break }
-                $answer = Read-FlintSignInApproval $Session @($invocation.arguments)
+                $answer = Read-FlintSignInApproval $Session $invocation.executor @($invocation.arguments)
                 $signIn = @{ finished = $false; exit_code = $null }
                 if ($null -ne $answer -and $answer.Trim() -ceq 'y') { $signIn = Invoke-FlintCommandSignIn $Session $invocation }
                 Write-FlintEvent $Session 'command_sign_in' @{ call_id = $CallId; answer = [string]$answer; finished = $signIn.finished; exit_code = $signIn.exit_code }
-                if (-not $signIn.finished) { $result.output = $prefix + 'The user did not complete the sign-in. This is not a network or cluster failure. Ask the user to sign in, for example by running the kubectl command once in a terminal, then retry.'; break }
+                if (-not $signIn.finished) { $result.output = $prefix + 'The user did not complete the sign-in. This is not a network or service failure. Ask the user to sign in, for example by running the ' + $invocation.executor + ' command once in a terminal, then retry.'; break }
                 # The read runs again even after an error exit, which can still follow a sign-in: its result shows the real state.
                 # Signing in waited for the user, so the read starts over with a fresh time budget and its retries.
                 $deadline = ([datetime]::UtcNow).AddSeconds($Session.ToolTimeoutSec)

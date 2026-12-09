@@ -49,7 +49,7 @@ function Resolve-FlintPluginReference {
 
 function Test-FlintPlugin {
     param([string]$Path)
-    # A plugin is data only: knowledge files, reviewed read-only kubectl rules and guarded patch resource names.
+    # A plugin is data only: knowledge files, and definitions of the programs that run_command may run.
     if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Provide a plugin directory.' }
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if (-not $item -or -not $item.PSIsContainer -or $item.PSProvider.Name -ne 'FileSystem') { throw ('Plugin directory not found: ' + $Path) }
@@ -68,7 +68,7 @@ function Test-FlintPlugin {
     $inventory = Get-FlintPluginInventory $root
     $errors = @($inventory.errors)
     foreach ($field in @($manifest.PSObject.Properties.Name)) {
-        if ($field -cnotin @('schema_version', 'name', 'version', 'summary', 'guide', 'kubectl')) { $errors += ("plugin.json has an unknown field '" + $field + "'.") }
+        if ($field -cnotin @('schema_version', 'name', 'version', 'summary', 'guide', 'commands')) { $errors += ("plugin.json has an unknown field '" + $field + "'.") }
     }
     $name = $manifest.name
     if ($name -isnot [string] -or $name -cnotmatch '^[a-z][a-z0-9-]{1,31}$') { $errors += 'name must be 2 to 32 lowercase letters, digits or hyphens, starting with a letter.'; $name = '' }
@@ -76,33 +76,22 @@ function Test-FlintPlugin {
     if ($manifest.summary -isnot [string] -or [string]::IsNullOrWhiteSpace($manifest.summary) -or $manifest.summary.Length -gt 400 -or $manifest.summary -match '[\x00-\x1f\x7f]') {
         $errors += 'summary must be a single line of 1 to 400 characters.'
     }
-    $guide = $null; $rules = @(); $guarded = @()
+    $guide = $null; $commands = @()
     try { $guide = Resolve-FlintPluginReference $root $inventory.files $manifest.guide 'guide' '.md' } catch { $errors += $_.Exception.Message }
-    if ($null -ne $manifest.kubectl) {
-        $kubectl = $manifest.kubectl
-        if ($kubectl -isnot [pscustomobject]) { $errors += 'kubectl must be an object.' }
+    if ($null -ne $manifest.commands) {
+        if ($manifest.commands -isnot [array] -or $manifest.commands.Count -lt 1 -or $manifest.commands.Count -gt 16) { $errors += 'commands must be an array of 1 to 16 command definition files.' }
         else {
-            foreach ($field in @($kubectl.PSObject.Properties.Name)) {
-                if ($field -cnotin @('rules', 'guarded_patch_resources')) { $errors += ("kubectl has an unknown field '" + $field + "'.") }
-            }
-            if ($null -ne $kubectl.rules) {
+            foreach ($reference in $manifest.commands) {
                 try {
-                    $rulePath = Resolve-FlintPluginReference $root $inventory.files $kubectl.rules 'kubectl.rules' '.json'
-                    if ((Get-Item -LiteralPath $rulePath -Force).Length -gt $limits.MaxRuleBytes) { throw 'kubectl.rules exceeds 256 KiB.' }
-                    try { $document = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $rulePath -Raw -Encoding UTF8 -ErrorAction Stop) -ErrorAction Stop }
-                    catch { throw 'kubectl.rules is not valid JSON.' }
-                    $rules = @(ConvertTo-FlintCommandRules $document 'kubectl' ('plugin:' + $name))
-                } catch { $errors += ('kubectl.rules: ' + $_.Exception.Message) }
-            }
-            if ($null -ne $kubectl.guarded_patch_resources) {
-                if ($kubectl.guarded_patch_resources -isnot [array] -or $kubectl.guarded_patch_resources.Count -gt 64) { $errors += 'kubectl.guarded_patch_resources must be an array of at most 64 resource names.' }
-                else {
-                    foreach ($resource in $kubectl.guarded_patch_resources) {
-                        if ($resource -isnot [string] -or $resource -cnotmatch '^[a-z0-9][a-z0-9.-]{0,252}$') { $errors += ("kubectl.guarded_patch_resources has an invalid resource name '" + $resource + "'."); continue }
-                        if ($guarded -ccontains $resource) { $errors += ("kubectl.guarded_patch_resources repeats '" + $resource + "'."); continue }
-                        $guarded += $resource
-                    }
-                }
+                    # Test-FlintPlugin's own $Path holds the plugin directory; variable names are case-insensitive.
+                    $definitionPath = Resolve-FlintPluginReference $root $inventory.files $reference 'commands' '.json'
+                    if ((Get-Item -LiteralPath $definitionPath -Force).Length -gt $limits.MaxRuleBytes) { throw 'it exceeds 256 KiB.' }
+                    try { $document = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $definitionPath -Raw -Encoding UTF8 -ErrorAction Stop) -ErrorAction Stop }
+                    catch { throw 'it is not valid JSON.' }
+                    $definition = ConvertTo-FlintCommandDefinition $document ('plugin:' + $name)
+                    if (@($commands | Where-Object { $_.executor -eq $definition.executor }).Count -gt 0) { throw ('it defines ' + $definition.executor + ' again.') }
+                    $commands += $definition
+                } catch { $errors += ('commands ' + $reference + ': ' + $_.Exception.Message) }
             }
         }
     }
@@ -111,7 +100,7 @@ function Test-FlintPlugin {
     }
     return @{
         name = $name; version = $manifest.version; summary = $manifest.summary; root = $root
-        guide = $guide; rules = $rules; guarded = $guarded
+        guide = $guide; commands = $commands
         file_count = $inventory.files.Count; total_bytes = $inventory.total_bytes; longest_path = $inventory.longest_path; source = $null
     }
 }
@@ -162,8 +151,25 @@ function Get-FlintPluginRecords {
         if (-not $plugin) { continue }
         $commit = $null
         if ($plugin.source -and $plugin.source.commit) { $commit = [string]$plugin.source.commit }
-        $records += [ordered]@{ name = $plugin.name; version = $plugin.version; commit = $commit; rules = @($plugin.rules).Count; guarded = @($plugin.guarded).Count }
+        $records += [ordered]@{ name = $plugin.name; version = $plugin.version; commit = $commit; commands = @(Get-FlintCommandRecords $plugin.commands) }
     }
     return $records
 }
 
+function Get-FlintCommandRecords {
+    param($Commands)
+    return @(foreach ($command in @($Commands | Where-Object { $_ })) { [ordered]@{ executor = $command.executor; rules = @($command.rules).Count } })
+}
+
+function Format-FlintCommandList {
+    param($Commands)
+    # For example: kubectl (156 read-only rules), helm (no read-only rules).
+    $parts = @(foreach ($command in @($Commands | Where-Object { $_ })) {
+        $count = @($command.rules).Count
+        $rules = 'no read-only rules'
+        if ($count -eq 1) { $rules = '1 read-only rule' } elseif ($count -gt 1) { $rules = [string]$count + ' read-only rules' }
+        $command.executor + ' (' + $rules + ')'
+    })
+    if ($parts.Count -eq 0) { return 'none' }
+    return $parts -join ', '
+}

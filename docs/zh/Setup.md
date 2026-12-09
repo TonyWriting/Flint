@@ -33,7 +33,7 @@ Flint/                      配置文件夹，名字任意
     Example/
       plugin.json
       guide.md
-      permissions/kubectl.json
+      commands/kubectl.json
 ```
 
 共享的 `flint.ini` 与上面的格式相同，只是不写 `api_key`。`Plugins/` 下的每个子文件夹是一个插件，文件夹名与插件的 `name` 相同。

@@ -4,7 +4,7 @@
 
 ## 中止与继续
 
-Flint 工作时，进度行显示 `Working (12s · s to stop · Ctrl+C to exit)`。按 `s` 只中止**当前这一轮**，会话保留并回到输入提示：读取和模型请求立即停止；正在执行的写操作（文件写入、修改类的 kubectl 命令和 Azure 请求）先执行完，这样每个修改的结果都是明确的；同一批中还没开始的调用不再执行。
+Flint 工作时，进度行显示 `Working (12s · s to stop · Ctrl+C to exit)`。按 `s` 只中止**当前这一轮**，会话保留并回到输入提示：读取和模型请求立即停止；正在执行的写操作（文件写入、只读规则以外的程序调用和修改类的 Azure 请求）先执行完，这样每个修改的结果都是明确的；同一批中还没开始的调用不再执行。
 
 按 `Ctrl+C` 则立即中止并退出：Flint 结束所有子进程，保存会话，显示继续用的 `-Resume` 命令。正在执行的写操作可能已经生效，也可能没有，它的结果记为未确认。
 
@@ -16,7 +16,7 @@ Flint 工作时，进度行显示 `Working (12s · s to stop · Ctrl+C to exit)`
 
 Flint 每次请求都把整段对话发给模型，所以对话越长，请求越大。请求和回答共用模型部署的上下文窗口，即 `flint.ini` 中的 `context_window`；扣除留给回答的 `-MaxOutputTokens`，剩下的是请求可用的**输入预算**。
 
-对话接近预算时，Flint 从最早的结果开始，把模型已经读过的较大工具结果替换为占位，终端显示一行 `Context trimmed`。模型需要时可以找回原文：保存在 `.flint/results/` 中的 Azure 和 kubectl 结果可以原样重新读取，普通文件也可以再读，但内容可能已经改变。替换只影响发给模型的内容，轨迹仍保留完整结果。
+对话接近预算时，Flint 从最早的结果开始，把模型已经读过的较大工具结果替换为占位，终端显示一行 `Context trimmed`。模型需要时可以找回原文：保存在 `.flint/results/` 中的 Azure 和程序结果可以原样重新读取，普通文件也可以再读，但内容可能已经改变。替换只影响发给模型的内容，轨迹仍保留完整结果。
 
 替换之后仍接近上限时，Flint 提示 `Context is nearly full`，这时完成当前任务后开始新会话；请求超出预算时，这一轮以错误结束。`/status` 显示当前用量和输入预算。
 
@@ -28,7 +28,7 @@ Flint 每次请求都把整段对话发给模型，所以对话越长，请求�
 
 Flint 把会话记录为**轨迹**，默认保存在工作目录的 `.flint/trajectories/`，每个会话一个文件，每行一个事件，只追加不修改。轨迹记录对话、工具调用、审批、重试、token 用量和每一步的耗时，还记录 Flint 所在的 Git commit，分析轨迹时可以对应到代码版本。凭据在写入前脱敏，API key 不会写入。轨迹无法写入时，Flint 停止后续动作。
 
-`-TrajectoryDirectory` 可以更改轨迹位置，Azure 和 kubectl 的结果文件仍保存在工作目录的 `.flint/results/`。工作目录是 Git 仓库时，把 `.flint/` 加入它的 `.gitignore`。
+`-TrajectoryDirectory` 可以更改轨迹位置，Azure 和程序的结果文件仍保存在工作目录的 `.flint/results/`。工作目录是 Git 仓库时，把 `.flint/` 加入它的 `.gitignore`。
 
 `-Resume` 列出工作目录中保存的会话，最近活动的排在前面，选择其中一个即可恢复；退出时显示的 `-Resume <session-id>` 命令直接恢复对应的会话。恢复时从轨迹还原对话和用量，需要在原来的工作目录中运行。恢复的会话使用当前安装的插件，并且不带之前的审批。
 
@@ -43,6 +43,6 @@ Flint 把会话记录为**轨迹**，默认保存在工作目录的 `.flint/traj
 | `-ToolTimeoutSec` | `30` | 一次工具调用的时限（秒，含重试，不含等待审批）。 |
 | `-MaxOutputTokens` | `16384` | 每次模型回复最多的 token 数，包括推理 token。它从上下文窗口中预留出来，必须小于 `context_window`。 |
 | `-TrajectoryDirectory` | `.flint/trajectories/` | 轨迹保存位置，默认在工作目录下。 |
-| `-NoAzure` | 关闭 | 跳过 Azure 登录，只使用文件和 Kubernetes 工具。 |
+| `-NoAzure` | 关闭 | 跳过 Azure 登录，只使用文件工具和插件提供的程序。 |
 
 退出时显示的 `-Resume` 命令会带上与默认值不同的参数。

@@ -127,7 +127,7 @@ try {
     $Session.WorkerPath = Join-Path $runtimeRoot 'tools\Worker.ps1'
     try {
         Assert-True ((Invoke-TestTool read_file @{ path = 'runtime\agent.ps1' }).status -eq 'ok') 'Allow reading runtime code.'
-        foreach ($path in @('runtime\agent.ps1', 'runtime\lib\Loop.ps1', 'runtime\tools\Worker.ps1', 'runtime\tools\permissions\kubectl.json')) {
+        foreach ($path in @('runtime\agent.ps1', 'runtime\lib\Loop.ps1', 'runtime\tools\Worker.ps1', 'runtime\tools\Commands.ps1')) {
             Assert-True ((Invoke-TestTool write_file @{ path = $path; content = 'changed' }).status -eq 'error') 'Block overwriting the running harness implementation.'
         }
         Assert-True ((Invoke-TestTool edit_file @{ path = 'runtime\agent.ps1'; old_str = '#Requires -Version 5.1'; new_str = '# Changed' }).status -eq 'error') 'Apply runtime protection to precise edits too.'

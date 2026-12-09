@@ -1,6 +1,7 @@
 function Get-AgentTools {
+    param([string[]]$Executors = @(), [hashtable]$ExecutorDescriptions = @{})
     $descriptions = [ordered]@{
-        read_file = 'Read a local text-file page; saved Azure responses use path=result_path without repeating HTTP. Returns at most 32768 UTF-16 characters; when truncated, continue with next_line/next_column. Large-file reads normalize line endings to LF. Files inside the Flint installation, including .git and .flint, and this session''s results are readable; flint.ini and credential files never are. Other internal-path protections apply; symlinks and junctions are rejected. Output is redacted. For part of a JSON file, such as a saved kubectl or Azure result, use json_path instead of searching for line numbers.'
+        read_file = 'Read a local text-file page; saved Azure responses use path=result_path without repeating HTTP. Returns at most 32768 UTF-16 characters; when truncated, continue with next_line/next_column. Large-file reads normalize line endings to LF. Files inside the Flint installation, including .git and .flint, and this session''s results are readable; flint.ini and credential files never are. Other internal-path protections apply; symlinks and junctions are rejected. Output is redacted. For part of a JSON file, such as a saved command or Azure result, use json_path instead of searching for line numbers.'
         list_files = 'List one directory in name order, up to 200 entries per page. When truncated, continue with next_offset using the same path and name_filter. Directory names end with /. Listing is not recursive; directory changes can shift offsets. Directories inside the Flint installation are allowed, except credential directories such as .ssh.'
         write_file = 'Create a UTF-8 text file or replace one. A new file needs no check first: the result says whether it created the file or replaced an existing one. Read an existing file before replacing it; prefer edit_file for targeted changes. The file is read back and compared before the result reports success, so it needs no separate read afterwards. The parent must exist. Writes inside the working directory run directly; external writes require session directory authorization.'
         edit_file = 'Replace exactly one occurrence in an existing UTF-8 file; read it first. The file is read back and compared before the result reports success, so it needs no separate read afterwards. The resulting file is limited to 65536 characters. External writes require session directory authorization.'
@@ -48,15 +49,23 @@ function Get-AgentTools {
             }
         }
     }
-    [ordered]@{
-        type = 'function'; name = 'run_command'; strict = $true
-        description = 'Run kubectl with literal arguments, including custom resources. Reviewed reads, from the installation and installed plugins, run automatically; other calls require exact session approval. Changes require explicit --context and --namespace for namespaced resources. Patches to resources guarded by an installed plugin require one named resource, --type=json, a leading /metadata/resourceVersion test and changes below /spec/. Read actual state after writes; exit code 0 only confirms the command completed. Nonempty output is saved at result_path and returned whole up to 16384 characters, otherwise as a preview with preview_truncated; stderr_result_path holds separate warnings/errors when present. capture_incomplete means capture stopped early: narrow the query. Use read_file, with json_path for part of saved JSON, or search_text for saved results, and azure_request for Azure ARM.'
-        parameters = [ordered]@{
-            type = 'object'; additionalProperties = $false; required = @('executor', 'arguments', 'purpose')
-            properties = [ordered]@{
-                executor = [ordered]@{ type = 'string'; enum = @('kubectl') }
-                purpose = [ordered]@{ type = 'string'; minLength = 1; maxLength = 1000; description = 'Single-line explanation in the user language of the target and expected effect or uncertainty, shown before approval.' }
-                arguments = [ordered]@{ type = 'array'; items = [ordered]@{ type = 'string' }; minItems = 1; maxItems = 128; description = 'Command path first, then literal tokens in order. Use full option names and explicit context/resource scope. Example: ["get", "pods", "--context", "CLUSTER", "--namespace", "NAMESPACE"].' }
+    # run_command runs the programs that installed plugins define, so a session without them has no such tool.
+    if (@($Executors).Count -gt 0) {
+        # Each program's description tells the model what it is for before it reads a guide.
+        $executorDescription = 'Program to run, as named by an installed plugin.'
+        foreach ($executor in @($Executors)) {
+            if ($ExecutorDescriptions[$executor]) { $executorDescription += "`n" + $executor + ': ' + $ExecutorDescriptions[$executor] }
+        }
+        [ordered]@{
+            type = 'function'; name = 'run_command'; strict = $true
+            description = 'Run a command-line program that an installed plugin provides, with literal arguments and no shell. Read the plugin guide before using its programs. Calls that match the plugin''s read-only rules run automatically; other calls require exact session approval and may change state: read actual state afterwards, because exit code 0 only confirms the command completed. Nonempty output is saved at result_path and returned whole up to 16384 characters, otherwise as a preview with preview_truncated; stderr_result_path holds separate warnings/errors when present. capture_incomplete means capture stopped early: narrow the query. Use read_file, with json_path for part of saved JSON, or search_text for saved results, and azure_request for Azure ARM.'
+            parameters = [ordered]@{
+                type = 'object'; additionalProperties = $false; required = @('executor', 'arguments', 'purpose')
+                properties = [ordered]@{
+                    executor = [ordered]@{ type = 'string'; enum = @($Executors); description = $executorDescription }
+                    purpose = [ordered]@{ type = 'string'; minLength = 1; maxLength = 1000; description = 'Single-line explanation in the user language of the target and expected effect or uncertainty, shown before approval.' }
+                    arguments = [ordered]@{ type = 'array'; items = [ordered]@{ type = 'string' }; minItems = 1; maxItems = 128; description = 'Literal tokens after the program name, in order: subcommand words first, then options and their values. Use full option names and explicit targets.' }
+                }
             }
         }
     }
@@ -76,8 +85,8 @@ function Get-AgentTools {
 }
 
 function ConvertTo-FlintToolArguments {
-    param([string]$Name, [string]$Arguments)
-    $tool = @(Get-AgentTools | Where-Object { $_.name -ceq $Name })
+    param([string]$Name, [string]$Arguments, [string[]]$Executors = @())
+    $tool = @(Get-AgentTools -Executors $Executors | Where-Object { $_.name -ceq $Name })
     if ($tool.Count -ne 1) { throw "Unknown tool: $Name" }
     if ($Arguments.Length -gt 131072 -or -not $Arguments.TrimStart().StartsWith('{')) { throw 'Arguments must be a JSON object of at most 128 Ki characters.' }
     $parsed = ConvertFrom-Json -InputObject $Arguments -ErrorAction Stop
@@ -107,7 +116,9 @@ function ConvertTo-FlintToolArguments {
     if ($Name -ceq 'search_text') {
         if ($parsed.keyword.Length -lt 1 -or $parsed.keyword.Length -gt 256 -or $parsed.keyword -match '[\x00-\x1f\x7f]') { throw 'Use a literal single-line keyword of 1 to 256 characters.' }
     }
-    if ($Name -ceq 'run_command' -and $parsed.executor -cne 'kubectl') { throw 'Unsupported command executor. Use azure_request for Azure.' }
+    if ($Name -ceq 'run_command' -and ($parsed.executor -isnot [string] -or $parsed.executor -cnotin @($Executors))) {
+        throw ('Unknown program. Installed plugins provide: ' + (@($Executors) -join ', ') + '. Use azure_request for Azure.')
+    }
     if ($Name -cin @('run_command', 'azure_request') -and
         ([string]::IsNullOrWhiteSpace($parsed.purpose) -or $parsed.purpose.Length -gt 1000 -or $parsed.purpose -match '[\x00-\x1f\x7f]')) {
         throw 'Provide a nonempty single-line purpose of at most 1000 characters describing the target and expected effect.'

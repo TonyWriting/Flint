@@ -1,67 +1,53 @@
 
-function Assert-FlintCommandRuleScope {
-    param($Rule)
-    # Every rule source shares one floor: rules can only widen reviewed reads, never reach Secrets or redirect the client.
-    $words = @($Rule.command)
-    $label = "Rule '" + ($words -join ' ') + "'"
-    if ($words[0] -cin @('get', 'describe')) {
-        if ($words.Count -ne 2) { throw ($label + ' must name exactly one resource type after ' + $words[0] + '.') }
-        if ($words[1] -cmatch '^secrets?(\.|$)') { throw ($label + ' cannot read Secrets.') }
-    } elseif ($words[0] -cin @('explain', 'api-resources', 'version')) {
-        if ($words.Count -ne 1) { throw ($label + ' must not add words after ' + $words[0] + '.') }
-    } elseif ($words[0] -ceq 'config') {
-        if ($words.Count -ne 2 -or $words[1] -cnotin @('get-contexts', 'current-context')) { throw ($label + ' may only use config get-contexts or config current-context.') }
-    } elseif ($words[0] -ceq 'logs') {
-        if ($words.Count -ne 1) { throw ($label + ' must not add words after logs.') }
-    } else {
-        throw ($label + ' must use get, describe, explain, api-resources, version, logs, config get-contexts or config current-context.')
-    }
-    $allowed = @('--context', '--namespace', '--all-namespaces', '--output', '--selector', '--field-selector', '--request-timeout', '--api-group', '--api-version', '--recursive', '--namespaced', '--client', '--chunk-size')
-    # Logs read one named pod's recent output; following, selectors and all-container reads stay outside every rule.
-    if ($words[0] -ceq 'logs') { $allowed = @('--context', '--namespace', '--container', '--previous', '--timestamps', '--tail', '--since', '--request-timeout') }
-    foreach ($property in $Rule.options.PSObject.Properties) {
-        if ($property.Name -cnotin $allowed) { throw ($label + ' cannot allow option ' + $property.Name + '.') }
-    }
-    if ($words[0] -cin @('get', 'describe', 'explain', 'api-resources', 'logs')) {
-        $context = $Rule.options.'--context'
-        if (-not $context -or $context.required -ne $true) { throw ($label + ' must require --context.') }
-    }
-    if ($words[0] -ceq 'logs') {
-        $namespace = $Rule.options.'--namespace'; $tail = $Rule.options.'--tail'; $since = $Rule.options.'--since'
-        if (-not $namespace -or $namespace.required -ne $true) { throw ($label + ' must require --namespace.') }
-        if (-not $Rule.positionals -or $Rule.positionals.max -ne 1) { throw ($label + ' must name exactly one pod.') }
-        # Bounds are checked against the rule's own pattern, so no rule source can allow unbounded reads.
-        if (-not $tail -or $tail.required -ne $true -or -not $tail.pattern -or
-            @(@('0', '-1', '1001', '5000', '100000') | Where-Object { $_ -cmatch $tail.pattern }).Count -gt 0 -or -not ('200' -cmatch $tail.pattern)) {
-            throw ($label + ' must require --tail with a pattern that allows 1 to 1000 lines only.')
-        }
-        if ($since -and (-not $since.pattern -or @(@('61m', '2h', '1d', '3601s', '0s') | Where-Object { $_ -cmatch $since.pattern }).Count -gt 0)) {
-            throw ($label + ' may allow --since only with a pattern limited to one hour.')
-        }
-    }
-    # A cross-namespace query must stay narrow: a required label selector, never a whole-cluster listing.
-    $everywhere = $Rule.options.'--all-namespaces'
-    if ($everywhere) {
-        $selector = $Rule.options.'--selector'
-        if ($words[0] -cne 'get' -or $everywhere.switch -ne $true -or $everywhere.required -ne $true -or $Rule.options.'--namespace' -or
-            -not $selector -or $selector.required -ne $true) {
-            throw ($label + ' may use --all-namespaces only with get, as a required switch, with a required --selector and without --namespace.')
-        }
-    }
-}
-
-function ConvertTo-FlintCommandRules {
-    param($Document, [string]$Executor, [string]$Source)
+function ConvertTo-FlintCommandDefinition {
+    param($Document, [string]$Source)
+    # A command definition names one program, what it is for, the calls of it that run without approval, the
+    # environment variables that choose what it acts on, and the sign-in prompt it can print. Flint checks the structure
+    # only: whether a rule's calls really leave everything unchanged is for the definition's authors to decide.
     if ($Document -isnot [pscustomobject] -or
-        @($Document.PSObject.Properties.Name | Where-Object { $_ -cnotin @('version', 'executor', 'rules') }).Count -gt 0 -or
-        $Document.version -ne 1 -or $Document.executor -cne $Executor -or $Document.rules -isnot [array]) { throw ('Invalid ' + $Executor + ' permission rules from ' + $Source + '.') }
+        @($Document.PSObject.Properties.Name | Where-Object { $_ -cnotin @('version', 'executor', 'description', 'environment', 'sign_in_prompt', 'rules') }).Count -gt 0 -or
+        $Document.version -ne 1 -or $Document.rules -isnot [array]) {
+        throw 'A command definition needs version 1, executor and rules, and can add description, environment and sign_in_prompt.'
+    }
+    $executor = $Document.executor
+    # azure and files name Flint's own approval lists.
+    if ($executor -isnot [string] -or $executor -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or $executor -in @('azure', 'files')) {
+        throw "executor must be a program name of 1 to 64 letters, digits, '.', '_' or '-', other than azure and files."
+    }
+    # The model reads the description next to the program name in run_command.
+    $description = ''
+    if ($null -ne $Document.description) {
+        if ($Document.description -isnot [string] -or [string]::IsNullOrWhiteSpace($Document.description) -or $Document.description.Length -gt 200 -or $Document.description -match '[\x00-\x1f\x7f]') {
+            throw 'description must be a single line of 1 to 200 characters.'
+        }
+        $description = $Document.description
+    }
+    $environment = @()
+    if ($null -ne $Document.environment) {
+        if ($Document.environment -isnot [array] -or $Document.environment.Count -gt 16) { throw 'environment must be an array of at most 16 variable names.' }
+        foreach ($name in $Document.environment) {
+            if ($name -isnot [string] -or $name -cnotmatch '^[A-Za-z_][A-Za-z0-9_]{0,63}$') { throw ("environment has an invalid variable name '" + $name + "'.") }
+            # The values are shown at approval and recorded in the trajectory, so a credential does not belong here.
+            if ($name -match '(?i)(?:^|_)(?:keys?|tokens?|secrets?|password|passwd|pat|credentials?|auth|authorization|sig|signature)(?:_|$)|(?:key|token|secret|password|passwd|credentials?)$') {
+                throw ("environment lists variables whose values are shown at approval and recorded; '" + $name + "' looks like a credential.")
+            }
+            if ($environment -contains $name) { throw ("environment repeats '" + $name + "'.") }
+            $environment += $name
+        }
+    }
+    $prompt = ''
+    if ($null -ne $Document.sign_in_prompt) {
+        if ($Document.sign_in_prompt -isnot [string] -or $Document.sign_in_prompt.Length -lt 1 -or $Document.sign_in_prompt.Length -gt 512) { throw 'sign_in_prompt must be a regular expression of 1 to 512 characters.' }
+        try { $null = '' -match $Document.sign_in_prompt } catch { throw 'sign_in_prompt is not a valid regular expression.' }
+        $prompt = $Document.sign_in_prompt
+    }
     $entries = @()
     foreach ($rule in $Document.rules) {
-        if ($rule -isnot [pscustomobject]) { throw 'Each permission rule must be an object.' }
+        if ($rule -isnot [pscustomobject]) { throw 'Each rule must be an object.' }
         $fields = @($rule.PSObject.Properties.Name)
         if (@($fields | Where-Object { $_ -cnotin @('command', 'read_only', 'options', 'positionals') }).Count -gt 0 -or
-            $rule.read_only -isnot [bool] -or -not $rule.read_only -or $rule.command -isnot [array] -or $rule.command.Count -eq 0 -or $rule.options -isnot [pscustomobject]) { throw 'Fixed permission rules must describe read-only commands.' }
-        foreach ($word in $rule.command) { if ($word -isnot [string] -or $word -cnotmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'Invalid rule command.' } }
+            $rule.read_only -isnot [bool] -or -not $rule.read_only -or $rule.command -isnot [array] -or $rule.options -isnot [pscustomobject]) { throw 'Rules describe read-only calls: each needs command, options and read_only true.' }
+        foreach ($word in $rule.command) { if ($word -isnot [string] -or $word -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw 'Invalid rule command.' } }
         foreach ($property in $rule.options.PSObject.Properties) {
             $option = $property.Value
             if ($property.Name -cnotmatch '^--?[a-zA-Z][a-zA-Z0-9-]*$' -or $option -isnot [pscustomobject] -or
@@ -82,20 +68,73 @@ function ConvertTo-FlintCommandRules {
                 @($rule.positionals.PSObject.Properties.Name | Where-Object { $_ -cnotin @('max', 'pattern') }).Count -gt 0) { throw 'Invalid positional argument rule.' }
             $null = '' -cmatch $rule.positionals.pattern
         }
-        Assert-FlintCommandRuleScope $rule
+        # Every call has at least one argument, so a rule that allows none could never match.
+        if ($rule.command.Count -eq 0 -and @($rule.options.PSObject.Properties).Count -eq 0 -and -not ($null -ne $rule.positionals -and $rule.positionals.max -gt 0)) {
+            throw 'A rule must allow at least one argument: a command word, an option or a positional argument.'
+        }
         $entries += @{ rule = $rule; source = $Source }
     }
-    return $entries
+    return @{ executor = $executor; description = $description; environment = $environment; sign_in_prompt = $prompt; rules = $entries; source = $Source }
 }
 
-function Read-FlintCommandRuleFile {
-    param([string]$Path, [string]$Executor, [string]$Source)
-    Assert-FlintNoLinkInPath $Path 'Permission rules cannot use symlinks or junctions.'
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw ('Permission rules were not found: ' + $Path) }
-    if ((Get-Item -LiteralPath $Path).Length -gt 262144) { throw 'Permission rules exceed 256 KiB.' }
+function Read-FlintCommandDefinitionFile {
+    param([string]$Path, [string]$Source)
+    Assert-FlintNoLinkInPath $Path 'Command definitions cannot use symlinks or junctions.'
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw ('Command definition not found: ' + $Path) }
+    if ((Get-Item -LiteralPath $Path).Length -gt 262144) { throw 'Command definitions are limited to 256 KiB.' }
     try { $document = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop) -ErrorAction Stop }
-    catch { throw ('Permission rules are not valid JSON: ' + $Path) }
-    return @(ConvertTo-FlintCommandRules $document $Executor $Source)
+    catch { throw ('Command definition is not valid JSON: ' + $Path) }
+    return ConvertTo-FlintCommandDefinition $document $Source
+}
+
+function Get-FlintCoreCommandDirectory {
+    return Join-Path (Split-Path $PSScriptRoot -Parent) 'tools\commands'
+}
+
+function Get-FlintCommands {
+    param([string]$CoreDirectory, $Plugins)
+    # Flint can define programs in tools\commands. A plugin that defines the same program replaces that definition
+    # whole; plugins that define the same program share it, each adding its rules. The first of them to describe the
+    # program describes it: the description says what the program is, and each plugin's guide says how it uses it.
+    $commands = @{}
+    if ($CoreDirectory -and (Test-Path -LiteralPath $CoreDirectory -PathType Container)) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $CoreDirectory -Filter '*.json' -File -ErrorAction Stop | Sort-Object Name)) {
+            $definition = Read-FlintCommandDefinitionFile $file.FullName 'core'
+            if ($commands.ContainsKey($definition.executor)) { throw ('Flint defines ' + $definition.executor + ' twice in ' + $CoreDirectory + '.') }
+            $commands[$definition.executor] = New-FlintCommand $definition
+        }
+    }
+    foreach ($plugin in @($Plugins | Where-Object { $_ })) {
+        foreach ($definition in @($plugin.commands)) {
+            $command = $commands[$definition.executor]
+            if (-not $command -or @($command.sources) -ccontains 'core') { $commands[$definition.executor] = New-FlintCommand $definition; continue }
+            $command.rules += @($definition.rules)
+            if (-not $command.description) { $command.description = $definition.description }
+            foreach ($name in $definition.environment) { if ($command.environment -notcontains $name) { $command.environment += $name } }
+            if ($definition.sign_in_prompt) { $command.sign_in_prompts += $definition.sign_in_prompt }
+            $command.sources += $definition.source
+        }
+    }
+    return $commands
+}
+
+function New-FlintCommand {
+    param($Definition)
+    $prompts = @()
+    if ($Definition.sign_in_prompt) { $prompts = @($Definition.sign_in_prompt) }
+    return @{
+        executor = $Definition.executor; description = [string]$Definition.description; environment = @($Definition.environment); sign_in_prompts = $prompts
+        rules = @($Definition.rules); sources = @($Definition.source)
+    }
+}
+
+function Get-FlintSignInPrompts {
+    param([hashtable]$Session, [string]$Executor)
+    # The expressions stay separate: joined into one, their groups and backreferences would be renumbered.
+    $command = $Session.Commands[$Executor]
+    if (-not $command) { return }
+    # Callers collect the prompts with @(), which keeps one prompt or none an array.
+    return @($command.sign_in_prompts)
 }
 
 function Test-FlintCommandRule {
@@ -134,17 +173,13 @@ function Test-FlintCommandRule {
 
 function Get-FlintReadOnlyRuleSource {
     param([hashtable]$Session, $Invocation)
-    # Rules are validated once at session start; the source names the core set or the plugins that supplied the match.
-    $sources = @()
-    foreach ($part in @(Split-FlintCommandRead ([string]$Invocation.executor) @($Invocation.arguments))) {
-        $source = $null
-        foreach ($entry in @($Session.CommandRules[[string]$Invocation.executor])) {
-            if ($entry -and (Test-FlintCommandRule $entry.rule $part.arguments)) { $source = $entry.source; break }
-        }
-        if (-not $source) { return $null }
-        if ($sources -cnotcontains $source) { $sources += $source }
+    # Rules are validated once at session start; the source names Flint or the plugin whose rule matched.
+    $command = $Session.Commands[[string]$Invocation.executor]
+    if (-not $command) { return $null }
+    foreach ($entry in @($command.rules)) {
+        if ($entry -and (Test-FlintCommandRule $entry.rule @($Invocation.arguments))) { return $entry.source }
     }
-    return $sources -join ','
+    return $null
 }
 
 function Read-FlintYesNo {
@@ -231,14 +266,14 @@ function Read-FlintCommandApproval {
 }
 
 function Read-FlintSignInApproval {
-    param([hashtable]$Session, [string[]]$Arguments)
+    param([hashtable]$Session, [string]$Executor, [string[]]$Arguments)
     Initialize-FlintUi $Session
     if (-not $Session.Ui.Live) { return $null }
     Clear-FlintProgress $Session
     Write-Host ''
-    Write-Host 'kubectl needs you to sign in: its kubeconfig credential plugin asked for an interactive sign-in.' -ForegroundColor Yellow
-    Write-Host (Protect-FlintText $Session ('Flint can run this read here, and the plugin shows how to sign in: kubectl ' + ($Arguments -join ' '))) -ForegroundColor Yellow
-    Write-Host 'Sign in now? The plugin keeps the sign-in until it expires.' -ForegroundColor Yellow
+    Write-Host ($Executor + ' needs you to sign in: it asked for an interactive sign-in.') -ForegroundColor Yellow
+    Write-Host (Protect-FlintText $Session ('Flint can run this read here, and ' + $Executor + ' shows how to sign in: ' + (@($Executor) + $Arguments -join ' '))) -ForegroundColor Yellow
+    Write-Host ('Sign in now? ' + $Executor + ' keeps the sign-in until it expires.') -ForegroundColor Yellow
     return Read-FlintYesNo $Session
 }
 

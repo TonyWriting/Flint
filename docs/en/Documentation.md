@@ -27,7 +27,7 @@ To decide whether a sentence belongs in the documentation, ask: without it, woul
 - Lead with the conclusion and what readers need to do, then add the reason in one sentence.
 - Describe current behavior; when updating a document, rewrite it to the latest wording instead of keeping earlier versions.
 - Explain a new concept in one sentence when it first appears, such as "session", "trajectory" or "read-only rule", then use it directly.
-- Develop each concept in one document and link to it from the others; for example, guarded resources are explained in [Plugins](Plugins.md#guarded-resources).
+- Develop each concept in one document and link to it from the others; for example, program definitions are explained in [Plugins](Plugins.md#programs).
 - Give one example, the most typical one, that readers can adapt.
 
 ## Languages

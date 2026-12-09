@@ -234,12 +234,8 @@ function Show-FlintSetupSummary {
 
 function Show-FlintPluginSummary {
     param($Plugin)
-    $guarded = 'none'
-    $names = @($Plugin.guarded)
-    if ($names.Count -gt 0) { $guarded = (@($names | Select-Object -First 4) -join ', ') }
-    if ($names.Count -gt 4) { $guarded += ' and ' + ($names.Count - 4) + ' more' }
     Write-Host ('  ' + $Plugin.name + ' ' + $Plugin.version + ': ' + $Plugin.summary)
-    Write-Host ('    Files: {0} ({1:N0} KiB); reviewed reads: {2}; guarded resources: {3}' -f $Plugin.file_count, [long]($Plugin.total_bytes / 1024), @($Plugin.rules).Count, $guarded) -ForegroundColor DarkGray
+    Write-Host ('    Files: {0} ({1:N0} KiB); commands: {2}' -f $Plugin.file_count, [long]($Plugin.total_bytes / 1024), (Format-FlintCommandList $Plugin.commands)) -ForegroundColor DarkGray
 }
 
 function Format-FlintIniValue {

@@ -11,14 +11,14 @@ Flint 由入口脚本、运行机制和模型工具三部分组成。`lib/` 是 
 | `lib/Plugins.ps1`、`lib/Setup.ps1` | 插件的校验与加载；配置文件夹的校验和 `-Setup`。 |
 | `tools/Registry.ps1` | 模型工具的名称、参数 schema、使用说明和参数校验。 |
 | `tools/Files.ps1`、`Reading.ps1`、`Searching.ps1` | 文件操作、分页读取和文本搜索。 |
-| `tools/Commands.ps1`、`tools/permissions/` | kubectl 执行、受保护资源的修改约束，以及标准 Kubernetes 只读规则。 |
+| `tools/Commands.ps1` | 运行插件定义的程序：查找可执行文件、按字面值传参、检测登录提示、保存输出。Flint 自己定义的程序放在 `tools/commands/`，目前没有。 |
 | `tools/azure/` | Azure 认证、授权和 ARM 请求。 |
 | `tools/Worker.ps1` | 工具子进程的入口，校验请求后分派到具体工具。`read_file` 和 `search_text` 处理不超过 8 MiB 的文件时（这也是 `json_path` 的上限），在主进程中直接执行，不启动子进程；更大的文件和目录列表的工作量没有上限，仍在子进程中执行，受工具时限约束，也能立即中止。 |
 | `tests/` | 离线测试，目录与代码对应。 |
 
-判断代码归属时看它负责什么：Windows 进程参数转义属于 `lib/Runtime.ps1`，Azure token 获取属于 `tools/azure/Auth.ps1`，kubectl 参数约束属于 `tools/Commands.ps1`。工具专用的代码即使被多处调用，也放在对应的工具目录。
+判断代码归属时看它负责什么：Windows 进程参数转义属于 `lib/Runtime.ps1`，Azure token 获取属于 `tools/azure/Auth.ps1`，运行程序属于 `tools/Commands.ps1`。工具专用的代码即使被多处调用，也放在对应的工具目录。
 
-`run_command` 按执行器（executor）组织：每次调用写明要运行的程序，只读规则和会话内的批准都按执行器分开保存，这部分在 `lib/Permissions.ps1` 中与具体程序无关。目前唯一的执行器是 kubectl，程序查找、参数约束、登录检测，以及把一次查询多种资源的读取拆开匹配规则，都在 `tools/Commands.ps1` 中按 kubectl 实现，插件清单也只有 `kubectl` 一项。增加执行器时，除了在 `tools/Registry.ps1` 放开 `executor` 的取值，还要为新程序实现这几部分，并提供它自己的只读规则文件。
+`run_command` 不依赖任何具体程序。每个程序来自一份定义，放在插件里或 `tools/commands/` 中，写明可执行文件、给模型看的说明、只读规则、属于审批的环境变量和登录提示。`lib/Permissions.ps1` 读取并合并这些定义、按规则匹配调用，`tools/Registry.ps1` 把定义的程序提供给模型，`tools/Commands.ps1` 负责运行。因此新增一个程序只需要一份定义，不需要写代码。
 
 ## 运行测试
 
@@ -31,7 +31,7 @@ powershell.exe -NoProfile -NonInteractive -File .\tests\Run.Tests.ps1
 powershell.exe -NoProfile -NonInteractive -File .\tests\Run.Tests.ps1 -Filter 'tools\azure\*'
 ```
 
-`Run.Tests.ps1` 自动发现 `tests\` 下所有 `*.Tests.ps1`，新增的套件放进对应目录即可。每个套件在独立的 Windows PowerShell 5.1 进程中以 ConstrainedLanguage 运行，使用临时目录和模拟的模型、Azure 与 kubectl，因此不需要真实密钥，也不访问网络。设备自身的执行策略和真实的 Azure 登录仍需在目标环境中验证。
+`Run.Tests.ps1` 自动发现 `tests\` 下所有 `*.Tests.ps1`，新增的套件放进对应目录即可。每个套件在独立的 Windows PowerShell 5.1 进程中以 ConstrainedLanguage 运行，使用临时目录和模拟的模型、Azure 与程序，因此不需要真实密钥，也不访问网络。各套件在 `tests/fixtures/commands/` 中定义 kubectl，方式与 Flint 自己定义程序相同。设备自身的执行策略和真实的 Azure 登录仍需在目标环境中验证。
 
 ## 手动预览
 
