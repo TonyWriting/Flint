@@ -149,7 +149,9 @@ try {
     Assert-True ($Waits[-1] -eq 7) 'Honor Retry-After when retrying a throttled ARM read.'
     $script:Replies = @(@{ StatusCode = 403; Content = '{"error":{"code":"AuthorizationFailed","message":"Fixture access denied."}}'; Headers = @{ 'x-ms-request-id' = 'failure-request-id' } })
     $failure = Invoke-OperationFixture GET '/subscriptions?api-version=2022-12-01'
-    Assert-True ($failure.request_id -eq 'failure-request-id' -and $failure.service_error.code -eq 'AuthorizationFailed' -and $failure.failure.error_id -and $failure.failure.exception_type) 'Keep service and local failure details with request IDs.'
+    $finished = @(Get-TestEvents | Where-Object { $_.event -eq 'tool_finished' })[-1].data.result
+    Assert-True ($failure.request_id -eq 'failure-request-id' -and $failure.service_error.code -eq 'AuthorizationFailed' -and @($failure.Keys) -notcontains 'failure' -and
+        $finished.failure.error_id -and $finished.failure.exception_type) 'Give the model service details with request IDs, and keep local failure details in the trajectory.'
     $log = Get-Content -LiteralPath $Session.TrajectoryPath -Raw -Encoding UTF8
     Assert-True ($log.Contains('failure-request-id') -and $log.Contains('Fixture access denied.') -and -not $log.Contains('fixture-token')) 'Persist useful failure details through the existing redaction path.'
     $originalRoot = $Session.Root
@@ -159,7 +161,9 @@ try {
     $script:Replies = @(@{ StatusCode = 202; Content = ''; Headers = @{ 'Azure-AsyncOperation' = $operationPath; 'x-ms-request-id' = 'accepted-save-failure' } })
     $before = $Requests.Count
     try { $failedSave = Invoke-OperationFixture POST $resourcePath '{}' } finally { $Session.Root = $originalRoot }
-    Assert-True ($failedSave.status -eq 'error' -and $failedSave.http_status -eq 202 -and $failedSave.poll_path -eq $operationPath -and $failedSave.request_id -eq 'accepted-save-failure' -and $failedSave.failure.error_id -and $Requests.Count -eq $before + 1) 'Keep the operation reference and failure reason if saving the accepted response fails, without replaying the write.'
+    $finished = @(Get-TestEvents | Where-Object { $_.event -eq 'tool_finished' })[-1].data.result
+    Assert-True ($failedSave.status -eq 'error' -and $failedSave.http_status -eq 202 -and $failedSave.poll_path -eq $operationPath -and $failedSave.request_id -eq 'accepted-save-failure' -and
+        $failedSave.output -like '*could not be saved*' -and $finished.failure.error_id -and $Requests.Count -eq $before + 1) 'Keep the operation reference and failure reason if saving the accepted response fails, without replaying the write.'
     Assert-True ($script:Requests.Count -gt 0 -and @($script:Requests | Where-Object { $_.progress -cne 'SilentlyContinue' }).Count -eq 0) 'Hide the download progress bar on Azure requests, which slows Windows PowerShell 5.1 by about 1.3 ms per KB.'
     Write-Host 'All Azure operation tests passed.'
 } finally { Remove-TestFixture }

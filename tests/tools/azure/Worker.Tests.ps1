@@ -102,7 +102,9 @@ Set-Content -LiteralPath ($RequestPath + '.mode') -Value ([string]$ExecutionCont
             Assert-True ($result.poll_path -eq '/providers/Microsoft.Test/operations/123?api-version=2026-01-01' -and $result.poll_kind -eq 'status' -and $result.request_id -eq 'worker-request-id' -and $result.poll_after_utc) 'Preserve operation metadata across the real worker boundary.'
         }
         if ($case.name -eq 'transport-failure') {
-            Assert-True ($result.failure.message.Contains('Fixture connection failed') -and $result.failure.error_id -and $result.failure.script_stack_trace) 'Preserve worker exception diagnostics across serialization.'
+            $finished = @(Get-TestEvents | Where-Object { $_.event -eq 'tool_finished' -and $_.data.name -eq 'azure_request' })[-1].data.result
+            Assert-True (@($result.Keys) -notcontains 'failure' -and $finished.failure.message.Contains('Fixture connection failed') -and $finished.failure.error_id -and
+                $finished.failure.script_stack_trace) 'Preserve worker exception diagnostics across serialization, in the trajectory.'
         }
     }
     Assert-True ($Session.Azure.Status -eq 'authentication_required') 'Propagate HTTP 401 into the parent authentication state.'

@@ -189,7 +189,9 @@ try {
     $Session.Azure.Status = 'ready'; $Session.Azure.ExpiresUtc = [datetime]::UtcNow; $script:TokenFailure = 'Run az login to refresh authentication.'
     $result = Invoke-TestTool azure_request $read
     Assert-True ($result.status -eq 'authentication_required' -and $LoginCalls -eq 0) 'Require restart after CLI refresh fails.'
-    Assert-True ($result.failure.message.Contains('Run az login') -and $result.failure.error_id) 'Keep the underlying refresh failure alongside the user-facing restart instruction.'
+    $finished = @(Get-TestEvents | Where-Object { $_.event -eq 'tool_finished' })[-1].data.result
+    Assert-True ($result.output.Contains('Restart Flint') -and $result.output.Contains('Run az login') -and @($result.Keys) -notcontains 'failure' -and
+        $finished.failure.message.Contains('Run az login') -and $finished.failure.error_id) 'Keep the underlying refresh failure alongside the user-facing restart instruction, with its details in the trajectory.'
 
     $Session.Azure.Status = 'ready'; $script:TokenFailure = ''; $script:HttpStatus = 200
     $script:ResponseBody = '{"data":"' + ('x' * 40000) + '","tail":"saved-body-tail-marker"}'
