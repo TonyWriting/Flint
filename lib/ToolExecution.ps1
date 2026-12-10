@@ -13,6 +13,14 @@ function Complete-FlintToolResult {
     $result = Protect-FlintValue $Session $fields
     $result.duration_ms = $timing.total_ms
     Write-FlintEvent $Session 'tool_finished' @{ call_id = $CallId; name = $Name; result = $result } -Timing $timing -BestEffort
+    # A caught error's details, its exception type, error id and script stack trace, are for the trajectory only. The
+    # model reads the message in output, which they would repeat. Dictionary methods are unavailable in
+    # ConstrainedLanguage, so the model gets a copy without them.
+    if ($null -ne $result.failure) {
+        $modelResult = [ordered]@{}
+        foreach ($key in @($result.Keys)) { if ($key -cne 'failure') { $modelResult[$key] = $result[$key] } }
+        $result = $modelResult
+    }
     if ($result.output.Length -gt 32768) { $result.output = $result.output.Substring(0, 32768) + "`n[truncated at 32768 characters]"; $result.truncated = $true }
     Show-FlintToolResult $Session $Name $Parsed $result
     return $result

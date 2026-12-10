@@ -57,6 +57,11 @@ try {
     Assert-True ((Invoke-TestTool read_file @{ path = 'note.txt' }).output -ceq "replacement`n$unicode") 'Verify the complete replacement.'
     Assert-True ((Invoke-TestTool write_file @{ path = 'note.txt'; content = '' }).status -eq 'ok') 'Allow an explicit empty replacement.'
     Assert-True ((Invoke-TestTool read_file @{ path = 'note.txt' }).output -ceq '') 'Verify the existing file was emptied.'
+    # A caught error keeps its details in the trajectory; the model gets the message once, in output.
+    $missing = Invoke-TestTool read_file @{ path = 'large.json'; json_path = 'status.ready' }
+    $finished = @(Get-TestEvents | Where-Object { $_.event -eq 'tool_finished' -and $_.data.name -eq 'read_file' })[-1].data.result
+    Assert-True ($missing.status -eq 'error' -and $missing.output -like '*has no property ready*' -and @($missing.Keys) -notcontains 'failure' -and
+        $finished.failure.message -ceq $missing.output -and $finished.failure.script_stack_trace -like '*Select-FlintJsonValue*') ('Keep error details in the trajectory, out of the model''s result: ' + (ConvertTo-Json -InputObject $missing -Compress))
     Assert-True ((Invoke-TestTool edit_file @{ path = 'missing.txt'; old_str = ''; new_str = 'content' }).output -like '*Use write_file*') 'Direct new-file creation to write_file.'
     Assert-True ((Invoke-TestTool write_file @{ path = 'missing\file.txt'; content = 'content' }).status -eq 'error') 'Require an existing parent directory.'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $WorkRoot 'missing'))) 'Do not create a directory as a side effect.'

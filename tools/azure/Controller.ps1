@@ -66,7 +66,8 @@ function New-FlintAzureFailure {
     if (Test-FlintAzureAuthenticationError $message) {
         $Session.Azure.Status = 'authentication_required'
         $Session.Azure.Message = 'Azure authentication requires user interaction. Restart Flint to sign in to Azure; no interactive login is attempted during tool calls.'
-        return @{ status = 'authentication_required'; exit_code = $null; output = $Session.Azure.Message; retryable = $false; failure = $failure }
+        # The model reads output only, so it carries the cause along with the instruction.
+        return @{ status = 'authentication_required'; exit_code = $null; output = ($Session.Azure.Message + ' Cause: ' + $message); retryable = $false; failure = $failure }
     }
     return @{ status = 'error'; exit_code = $null; output = $message; retryable = $false; failure = $failure }
 }
