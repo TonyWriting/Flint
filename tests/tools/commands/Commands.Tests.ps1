@@ -240,6 +240,32 @@ class Recorder {
     Assert-True ($outputs['noisy-a'].status -eq 'sign_in_required' -and $outputs['noisy-a'].output.Contains('did not take effect') -and $outputs['noisy-b'].output.Contains('did not take effect') -and
         $script:SignInAnswers -eq ($asked + 1)) ('Report a parallel sign-in that did not take effect: ' + $outputs['noisy-b'].output)
     Reset-TestSignIn
+    # With two programs waiting, the fresh time budgets start after the last sign-in, and a stop during one sign-in
+    # asks nothing more.
+    $savedApproval = ${function:Read-FlintSignInApproval}; $savedSignIn = ${function:Invoke-FlintCommandSignIn}
+    function New-HeldRead {
+        param([string]$Executor, [string]$CallId)
+        return @{ call = @{ call_id = $CallId }; plan = @{ invocation = @{ executor = $Executor; arguments = @('get', 'pods') } }; result = @{ status = 'sign_in_required'; output = 'prompt' }
+            sign_in = $true; signed_in = $false; attempt = 1; deadline = [datetime]::UtcNow; next_attempt = [datetime]::UtcNow }
+    }
+    try {
+        function Invoke-FlintCommandSignIn { param($Session, $Invocation) Start-Sleep -Milliseconds 1500; $script:SignedInAt = [datetime]::UtcNow; return @{ finished = $true; exit_code = 0 } }
+        function Read-FlintSignInApproval { param($Session, $Executor, $Arguments) $script:AskedPrograms += $Executor; return 'y' }
+        $script:AskedPrograms = @()
+        $heldFirst = New-HeldRead 'kubectl' 'held-a'; $heldSecond = New-HeldRead 'other' 'held-b'
+        Invoke-FlintParallelSignIn $Session @($heldFirst, $heldSecond)
+        Assert-True (($script:AskedPrograms -join ',') -ceq 'kubectl,other' -and $null -eq $heldFirst.result -and $heldFirst.signed_in -and -not $heldFirst.sign_in -and
+            $heldFirst.deadline -ge $script:SignedInAt.AddSeconds($Session.ToolTimeoutSec)) 'Start the fresh time budgets after the last sign-in.'
+        function Read-FlintSignInApproval { param($Session, $Executor, $Arguments) $script:AskedPrograms += $Executor; $Session.StopRequested = $true; return $null }
+        $script:AskedPrograms = @()
+        $heldFirst = New-HeldRead 'kubectl' 'stop-a'; $heldSecond = New-HeldRead 'other' 'stop-b'
+        Invoke-FlintParallelSignIn $Session @($heldFirst, $heldSecond)
+        Assert-True (($script:AskedPrograms -join ',') -ceq 'kubectl' -and $heldSecond.result.output.Contains('did not complete the sign-in')) 'Ask no other program after a stop.'
+    } finally {
+        $Session.StopRequested = $false
+        Set-Item -Path function:Read-FlintSignInApproval -Value $savedApproval
+        Set-Item -Path function:Invoke-FlintCommandSignIn -Value $savedSignIn
+    }
     # Answering n to the sign-in question ends the turn too: the user says next what to do instead.
     $signInApproval = ${function:Read-FlintSignInApproval}; $agentResponse = ${function:Invoke-AgentResponse}
     function Read-FlintSignInApproval { param($Session, $Executor, $Arguments) $script:SignInAnswers++; return Read-FlintYesNo $Session }

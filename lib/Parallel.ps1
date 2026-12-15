@@ -50,11 +50,12 @@ function Invoke-FlintParallelSignIn {
     # terminal. Each program then asks once: its first held read signs in, and every held read of it runs again.
     $executors = @()
     foreach ($state in $States) { if ($executors -cnotcontains [string]$state.plan.invocation.executor) { $executors += [string]$state.plan.invocation.executor } }
+    $restart = @()
     foreach ($executor in $executors) {
         $group = @($States | Where-Object { [string]$_.plan.invocation.executor -ceq $executor })
         $signIn = @{ finished = $false; exit_code = $null }
-        # After an n the turn ends, so no other program asks.
-        if (-not $Session.Declined) {
+        # After an n or a stop the turn ends, so no other program asks.
+        if (-not $Session.Declined -and -not $Session.StopRequested) {
             $answer = Read-FlintSignInApproval $Session $executor @($group[0].plan.invocation.arguments)
             if ($null -ne $answer -and $answer.Trim() -ceq 'y') { $signIn = Invoke-FlintCommandSignIn $Session $group[0].plan.invocation }
             Write-FlintEvent $Session 'command_sign_in' @{ call_id = $group[0].call.call_id; answer = [string]$answer; finished = $signIn.finished; exit_code = $signIn.exit_code }
@@ -62,11 +63,13 @@ function Invoke-FlintParallelSignIn {
         foreach ($state in $group) {
             $state.sign_in = $false
             if (-not $signIn.finished) { $state.result.output = Get-FlintSignInMessage $executor 'unfinished'; continue }
-            # Signing in waited for the user, so each read starts over with a fresh time budget and its retries.
             $state.signed_in = $true; $state.result = $null; $state.attempt = 0
-            $state.deadline = [datetime]::UtcNow.AddSeconds($Session.ToolTimeoutSec); $state.next_attempt = [datetime]::UtcNow
+            $restart += $state
         }
     }
+    # Signing in waited for the user, so each read starts over with a fresh time budget and its retries. The budgets
+    # start after the last sign-in, so one program's sign-in does not use up the time of another's reads.
+    foreach ($state in $restart) { $state.deadline = [datetime]::UtcNow.AddSeconds($Session.ToolTimeoutSec); $state.next_attempt = [datetime]::UtcNow }
 }
 
 function Invoke-FlintParallelTools {
