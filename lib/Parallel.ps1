@@ -44,6 +44,31 @@ function Complete-FlintParallelCall {
     $State.done = $true; $State.access_token = $null
 }
 
+function Invoke-FlintParallelSignIn {
+    param([hashtable]$Session, [object[]]$States)
+    # Reads that stopped at a sign-in prompt wait until the batch's other calls finish, since the sign-in needs the
+    # terminal. Each program then asks once: its first held read signs in, and every held read of it runs again.
+    $executors = @()
+    foreach ($state in $States) { if ($executors -cnotcontains [string]$state.plan.invocation.executor) { $executors += [string]$state.plan.invocation.executor } }
+    foreach ($executor in $executors) {
+        $group = @($States | Where-Object { [string]$_.plan.invocation.executor -ceq $executor })
+        $signIn = @{ finished = $false; exit_code = $null }
+        # After an n the turn ends, so no other program asks.
+        if (-not $Session.Declined) {
+            $answer = Read-FlintSignInApproval $Session $executor @($group[0].plan.invocation.arguments)
+            if ($null -ne $answer -and $answer.Trim() -ceq 'y') { $signIn = Invoke-FlintCommandSignIn $Session $group[0].plan.invocation }
+            Write-FlintEvent $Session 'command_sign_in' @{ call_id = $group[0].call.call_id; answer = [string]$answer; finished = $signIn.finished; exit_code = $signIn.exit_code }
+        }
+        foreach ($state in $group) {
+            $state.sign_in = $false
+            if (-not $signIn.finished) { $state.result.output = Get-FlintSignInMessage $executor 'unfinished'; continue }
+            # Signing in waited for the user, so each read starts over with a fresh time budget and its retries.
+            $state.signed_in = $true; $state.result = $null; $state.attempt = 0
+            $state.deadline = [datetime]::UtcNow.AddSeconds($Session.ToolTimeoutSec); $state.next_attempt = [datetime]::UtcNow
+        }
+    }
+}
+
 function Invoke-FlintParallelTools {
     param([hashtable]$Session, [object[]]$Calls, [hashtable]$Completed, [hashtable]$Progress)
     $states = @()
@@ -54,7 +79,8 @@ function Invoke-FlintParallelTools {
         foreach ($call in $Calls) {
             if (Test-FlintStopKey $Session) { throw 'Stopped by the user.' }
             $state = @{ call = $call; parsed = $null; plan = $null; started = [datetime]::UtcNow; result = $null
-                worker = $null; done = $false; attempt = 0; next_attempt = [datetime]::UtcNow; access_token = $null; budget = $Session.ToolTimeoutSec; in_process = $false }
+                worker = $null; done = $false; attempt = 0; next_attempt = [datetime]::UtcNow; access_token = $null; budget = $Session.ToolTimeoutSec; in_process = $false
+                sign_in = $false; signed_in = $false }
             $states += $state; $Progress.tool_count++
             Write-FlintEvent $Session 'tool_started' @{ call_id = $call.call_id; name = $call.name; arguments = $call.arguments }
             try {
@@ -94,6 +120,10 @@ function Invoke-FlintParallelTools {
                     if (-not $state.result -and $state.worker -and (Test-FlintProcess $state.worker.process)) {
                         try { $state.result = Complete-FlintWorker $state.worker } finally { $state.worker = $null }
                         if ($state.plan.azure) { $state.result = Complete-FlintAzureResult $Session $state.result }
+                        if ($state.call.name -ceq 'run_command' -and $state.result.status -eq 'sign_in_required') {
+                            if ($state.signed_in) { $state.result.output = Get-FlintSignInMessage $state.plan.invocation.executor 'repeated' }
+                            else { $state.sign_in = $true }
+                        }
                         if ($state.result.status -eq 'error' -and $state.result.retryable -and $state.attempt -lt 3) {
                             $delay = @(1, 2, 4)[$state.attempt]
                             if ($null -ne $state.result.retry_after_seconds -and $state.result.retry_after_seconds -gt $delay) { $delay = $state.result.retry_after_seconds }
@@ -125,11 +155,14 @@ function Invoke-FlintParallelTools {
                         try { $null = Complete-FlintWorker $state.worker } finally { $state.worker = $null }
                     }
                 }
-                if ($state.result) { Complete-FlintParallelCall $Session $state $Completed }
+                if ($state.result -and -not $state.sign_in) { Complete-FlintParallelCall $Session $state $Completed }
                 if ($Session.LogFailed) { throw 'Trajectory write failed. Stopping parallel tools.' }
                 # A read in the main process blocks key polling, so a stop pressed during it ends the batch here.
                 if ($state.in_process -and (Test-FlintStopKey $Session)) { throw 'Stopped by the user.' }
             }
+            # Once only reads waiting for a sign-in remain, the terminal is free to offer it.
+            $pending = @($states | Where-Object { -not $_.done })
+            if ($pending.Count -gt 0 -and @($pending | Where-Object { $_.sign_in }).Count -eq $pending.Count) { Invoke-FlintParallelSignIn $Session $pending }
             if (@($states | Where-Object { -not $_.done }).Count -gt 0) { Start-Sleep -Milliseconds 100 }
         }
     } finally {
