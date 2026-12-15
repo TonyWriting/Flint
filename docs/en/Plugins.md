@@ -46,6 +46,8 @@ When the model handles a question in a plugin's domain, it first reads the guide
 
 The guide is written for the model: a self-contained summary **distilled** from the platform's documentation. It states which program and arguments to use for which task, which fields of the result to read, and the format and limits for changes. When there is more content, split it into a few `.md` files inside the plugin and mention them in the guide by paths relative to the guide's directory; the model reads them as needed.
 
+Write each paragraph and list item of the guide on one line, without wrapping it. The model reads and searches files line by line: a phrase split across lines cannot be found, and a match shows only the part of the item on its line.
+
 ## Programs
 
 A program definition names one program, the calls of it that run without approval, and what Flint watches when it runs:
@@ -97,6 +99,6 @@ A plugin that fails validation at startup is not loaded. Flint still starts; the
 
 ## Maintaining plugins
 
-The guide is distilled from the platform's documentation. Each section can end with the source documents it is based on, so maintainers can check it when those documents change; the sources are for maintainers and are not distributed with the plugin.
+The guide is distilled from the platform's documentation. Keep the list of source documents in the team repository, for example in the README of the [setup folder](Setup.md#setup-folder), so maintainers can check the guide when those documents change. Leave the sources out of the guide: the model cannot open them.
 
 Before releasing a new version, update the guide or program definitions, raise `version`, validate the setup folder with `-ValidateSetup` (see [Maintaining the setup folder](Setup.md#maintaining-the-setup-folder)), then commit it to the team repository.
