@@ -86,6 +86,8 @@ function Invoke-AgentTurn {
                     if ($batch.Count -gt 1) {
                         Invoke-FlintParallelTools $Session $batch $completed $progress
                         $callIndex += $batch.Count - 1
+                        # Declining a sign-in the batch offered ends the turn, as for a single call.
+                        if ($Session.Declined) { $reason = 'declined'; return }
                         continue
                     }
                     $progress.tool_count++

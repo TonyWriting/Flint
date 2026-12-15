@@ -47,7 +47,7 @@ function Invoke-FlintCommand {
     if ($native.status -eq 'prompted') {
         $result = @{
             status = 'sign_in_required'; exit_code = $null; retryable = $false; duration_ms = $native.duration_ms
-            output = $ToolArguments.executor + ' stopped at an interactive sign-in prompt. This is not a network or service failure. Run this call again on its own: Flint then offers the user the sign-in.'
+            output = $ToolArguments.executor + ' stopped at an interactive sign-in prompt. This is not a network or service failure.'
         }
         if (-not $ReadOnly) { $result.verification_required = $true; $result.outcome_unknown = $true }
         return $result

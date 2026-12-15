@@ -57,6 +57,15 @@ function Invoke-FlintInProcessTool {
     return $result
 }
 
+function Get-FlintSignInMessage {
+    param([string]$Executor, [string]$Reason)
+    # What the model reads when a read stopped at a sign-in prompt and no sign-in followed, in sequence or in parallel.
+    $prefix = $Executor + ' stopped at an interactive sign-in prompt. '
+    if ($Reason -ceq 'repeated') { return $prefix + 'It asked again after the sign-in attempt, so the sign-in did not take effect. Ask the user to sign in by running the ' + $Executor + ' command in a terminal, then retry.' }
+    if ($Reason -ceq 'change') { return $prefix + 'The change was most likely not sent. Read the actual state first: Flint offers the user the sign-in on that read. Then submit the change again if it is still needed.' }
+    return $prefix + 'The user did not complete the sign-in. This is not a network or service failure. Ask the user to sign in, for example by running the ' + $Executor + ' command once in a terminal, then retry.'
+}
+
 function Invoke-FlintCommandSignIn {
     param([hashtable]$Session, $Invocation)
     # Runs the original read in the foreground: the program chooses the credentials as usual and prints the sign-in
@@ -134,16 +143,15 @@ function Invoke-AgentTool {
                 $result = Invoke-FlintWorker $Session $Name $parsed -TimeoutSec $remaining -CommandInvocation $invocation -WriteDirectory $permission.directory -ReadOnly:([bool]$permission.read_only)
             }
             if ($Name -ceq 'run_command' -and $result.status -eq 'sign_in_required') {
-                $prefix = $invocation.executor + ' stopped at an interactive sign-in prompt. '
-                if ($signInTried) { $result.output = $prefix + 'It asked again after the sign-in attempt, so the sign-in did not take effect. Ask the user to sign in by running the ' + $invocation.executor + ' command in a terminal, then retry.'; break }
+                if ($signInTried) { $result.output = Get-FlintSignInMessage $invocation.executor 'repeated'; break }
                 $signInTried = $true
                 # Running a change again to sign in would change twice; a read of the actual state offers the sign-in.
-                if (-not $permission.read_only) { $result.output = $prefix + 'The change was most likely not sent. Read the actual state first: Flint offers the user the sign-in on that read. Then submit the change again if it is still needed.'; break }
+                if (-not $permission.read_only) { $result.output = Get-FlintSignInMessage $invocation.executor 'change'; break }
                 $answer = Read-FlintSignInApproval $Session $invocation.executor @($invocation.arguments)
                 $signIn = @{ finished = $false; exit_code = $null }
                 if ($null -ne $answer -and $answer.Trim() -ceq 'y') { $signIn = Invoke-FlintCommandSignIn $Session $invocation }
                 Write-FlintEvent $Session 'command_sign_in' @{ call_id = $CallId; answer = [string]$answer; finished = $signIn.finished; exit_code = $signIn.exit_code }
-                if (-not $signIn.finished) { $result.output = $prefix + 'The user did not complete the sign-in. This is not a network or service failure. Ask the user to sign in, for example by running the ' + $invocation.executor + ' command once in a terminal, then retry.'; break }
+                if (-not $signIn.finished) { $result.output = Get-FlintSignInMessage $invocation.executor 'unfinished'; break }
                 # The read runs again even after an error exit, which can still follow a sign-in: its result shows the real state.
                 # Signing in waited for the user, so the read starts over with a fresh time budget and its retries.
                 $deadline = ([datetime]::UtcNow).AddSeconds($Session.ToolTimeoutSec)

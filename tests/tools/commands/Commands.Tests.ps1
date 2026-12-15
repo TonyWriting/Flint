@@ -215,7 +215,8 @@ class Recorder {
     $change = Invoke-TestTool run_command @{ executor = 'kubectl'; arguments = @('scale', 'deployments', 'demo', '--replicas=2', '--context', 'signin-cluster', '--namespace', 'team') }
     Assert-True ($change.status -eq 'sign_in_required' -and $change.outcome_unknown -and $change.output.Contains('Read the actual state first') -and $script:SignInAnswers -eq $asked -and -not (Test-Path -LiteralPath $marker)) ('Never repeat a change to sign in. ' + $change.output)
     Reset-TestSignIn
-    # Parallel reads only report the prompt; the model runs one again on its own to get the sign-in.
+    # Parallel reads that stop at the prompt wait for the batch, ask once, and all run again after the sign-in.
+    $asked = $script:SignInAnswers; $signIns = @(Get-TestSignIns).Count
     $calls = @(
         @{ type = 'function_call'; call_id = 'signin-a'; name = 'run_command'; arguments = (ConvertTo-Json -Compress @{ executor = 'kubectl'; arguments = @('get', 'pods', 'a', '--context', 'signin-cluster', '--namespace', 'team'); purpose = 'Read pod a.' }) },
         @{ type = 'function_call'; call_id = 'signin-b'; name = 'run_command'; arguments = (ConvertTo-Json -Compress @{ executor = 'kubectl'; arguments = @('get', 'pods', 'b', '--context', 'signin-cluster', '--namespace', 'team'); purpose = 'Read pod b.' }) }
@@ -225,8 +226,46 @@ class Recorder {
     Invoke-FlintParallelTools $Session $calls $completed $progress
     $outputs = @{}
     foreach ($item in $Session.History) { if ($item.type -eq 'function_call_output') { $outputs[$item.call_id] = ConvertFrom-Json $item.output } }
-    Assert-True ($outputs['signin-a'].status -eq 'sign_in_required' -and $outputs['signin-b'].output.Contains('Run this call again on its own') -and $script:SignInAnswers -eq $asked) 'Report a sign-in prompt from parallel reads without asking.'
+    Assert-True ($outputs['signin-a'].status -eq 'ok' -and $outputs['signin-a'].output.Contains('signin-cluster') -and $outputs['signin-b'].status -eq 'ok' -and
+        $script:SignInAnswers -eq ($asked + 1) -and @(Get-TestSignIns).Count -eq ($signIns + 1) -and @(Get-TestSignIns)[-1].data.call_id -ceq 'signin-a') ('Sign in once for parallel reads, then run each again: ' + (ConvertTo-Json -InputObject $outputs -Compress))
     Reset-TestSignIn
+    # A sign-in that does not take effect is reported once per read, without asking again.
+    $asked = $script:SignInAnswers
+    $noisyCalls = @(foreach ($name in @('a', 'b')) {
+        @{ type = 'function_call'; call_id = ('noisy-' + $name); name = 'run_command'; arguments = (ConvertTo-Json -Compress @{ executor = 'kubectl'; arguments = @('get', 'pods', $name, '--context', 'noisy-cluster', '--namespace', 'team'); purpose = 'Read a pod.' }) }
+    })
+    Invoke-FlintParallelTools $Session $noisyCalls @{} @{ tool_count = 0 }
+    $outputs = @{}
+    foreach ($item in $Session.History) { if ($item.type -eq 'function_call_output') { $outputs[$item.call_id] = ConvertFrom-Json $item.output } }
+    Assert-True ($outputs['noisy-a'].status -eq 'sign_in_required' -and $outputs['noisy-a'].output.Contains('did not take effect') -and $outputs['noisy-b'].output.Contains('did not take effect') -and
+        $script:SignInAnswers -eq ($asked + 1)) ('Report a parallel sign-in that did not take effect: ' + $outputs['noisy-b'].output)
+    Reset-TestSignIn
+    # With two programs waiting, the fresh time budgets start after the last sign-in, and a stop during one sign-in
+    # asks nothing more.
+    $savedApproval = ${function:Read-FlintSignInApproval}; $savedSignIn = ${function:Invoke-FlintCommandSignIn}
+    function New-HeldRead {
+        param([string]$Executor, [string]$CallId)
+        return @{ call = @{ call_id = $CallId }; plan = @{ invocation = @{ executor = $Executor; arguments = @('get', 'pods') } }; result = @{ status = 'sign_in_required'; output = 'prompt' }
+            sign_in = $true; signed_in = $false; attempt = 1; deadline = [datetime]::UtcNow; next_attempt = [datetime]::UtcNow }
+    }
+    try {
+        function Invoke-FlintCommandSignIn { param($Session, $Invocation) Start-Sleep -Milliseconds 1500; $script:SignedInAt = [datetime]::UtcNow; return @{ finished = $true; exit_code = 0 } }
+        function Read-FlintSignInApproval { param($Session, $Executor, $Arguments) $script:AskedPrograms += $Executor; return 'y' }
+        $script:AskedPrograms = @()
+        $heldFirst = New-HeldRead 'kubectl' 'held-a'; $heldSecond = New-HeldRead 'other' 'held-b'
+        Invoke-FlintParallelSignIn $Session @($heldFirst, $heldSecond)
+        Assert-True (($script:AskedPrograms -join ',') -ceq 'kubectl,other' -and $null -eq $heldFirst.result -and $heldFirst.signed_in -and -not $heldFirst.sign_in -and
+            $heldFirst.deadline -ge $script:SignedInAt.AddSeconds($Session.ToolTimeoutSec)) 'Start the fresh time budgets after the last sign-in.'
+        function Read-FlintSignInApproval { param($Session, $Executor, $Arguments) $script:AskedPrograms += $Executor; $Session.StopRequested = $true; return $null }
+        $script:AskedPrograms = @()
+        $heldFirst = New-HeldRead 'kubectl' 'stop-a'; $heldSecond = New-HeldRead 'other' 'stop-b'
+        Invoke-FlintParallelSignIn $Session @($heldFirst, $heldSecond)
+        Assert-True (($script:AskedPrograms -join ',') -ceq 'kubectl' -and $heldSecond.result.output.Contains('did not complete the sign-in')) 'Ask no other program after a stop.'
+    } finally {
+        $Session.StopRequested = $false
+        Set-Item -Path function:Read-FlintSignInApproval -Value $savedApproval
+        Set-Item -Path function:Invoke-FlintCommandSignIn -Value $savedSignIn
+    }
     # Answering n to the sign-in question ends the turn too: the user says next what to do instead.
     $signInApproval = ${function:Read-FlintSignInApproval}; $agentResponse = ${function:Invoke-AgentResponse}
     function Read-FlintSignInApproval { param($Session, $Executor, $Arguments) $script:SignInAnswers++; return Read-FlintYesNo $Session }
@@ -243,6 +282,22 @@ class Recorder {
         $turnAnswer = Invoke-AgentTurn $Session 'Read the pods.' 5
         $stopped = @(Get-TestEvents | Where-Object { $_.event -eq 'turn_stopped' })[-1]
         Assert-True ($null -eq $turnAnswer -and $script:TurnRequests -eq 1 -and $script:SignInAnswers -eq ($asked + 1) -and $stopped.data.reason -eq 'declined' -and -not (Test-Path -LiteralPath $marker)) 'End the turn when the user declines to sign in.'
+        # Declining the sign-in a parallel batch offers ends the turn the same way, after asking once.
+        function Invoke-AgentResponse {
+            param($Session, $Payload)
+            $script:TurnRequests++
+            $pair = @(foreach ($name in @('a', 'b')) {
+                @{ type = 'function_call'; call_id = ('declined-' + $name); name = 'run_command'; arguments = (ConvertTo-Json -Compress @{ executor = 'kubectl'; arguments = @('get', 'pods', $name, '--context', 'signin-cluster', '--namespace', 'team'); purpose = 'Read a pod.' }) }
+            })
+            return @{ status = 'completed'; output = $pair }
+        }
+        $asked = $script:SignInAnswers; $script:TurnRequests = 0
+        $turnAnswer = Invoke-AgentTurn $Session 'Read two pods.' 5
+        $stopped = @(Get-TestEvents | Where-Object { $_.event -eq 'turn_stopped' })[-1]
+        $outputs = @{}
+        foreach ($item in $Session.History) { if ($item.type -eq 'function_call_output') { $outputs[$item.call_id] = ConvertFrom-Json $item.output } }
+        Assert-True ($null -eq $turnAnswer -and $script:TurnRequests -eq 1 -and $script:SignInAnswers -eq ($asked + 1) -and $stopped.data.reason -eq 'declined' -and
+            $outputs['declined-b'].output.Contains('did not complete the sign-in') -and -not (Test-Path -LiteralPath $marker)) ('End the turn when the user declines a parallel sign-in: ' + $outputs['declined-b'].output)
     } finally {
         Set-Item -Path function:Read-FlintSignInApproval -Value $signInApproval
         Set-Item -Path function:Invoke-AgentResponse -Value $agentResponse
