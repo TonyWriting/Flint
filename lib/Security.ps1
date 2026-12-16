@@ -18,10 +18,14 @@ function Get-FlintSecretNamePattern {
     return '(?i)(?:(?:^|[_-])(?:' + $parts[0] + ')|' + $parts[1] + ')$'
 }
 
-function Get-FlintSecretNameText {
-    # Matches the same names inside text, where the characters around a name end it.
+function Get-FlintSecretNameEnd {
+    param([string]$Start)
+    # Follows a whole name in text and checks that it ends like a credential name, by the same rule as a field name, so
+    # any prefix counts, such as ConnectionStrings: before Password. Start matches what precedes a name in that text,
+    # which counts like the separator before token. Taking the name whole and looking back at its end avoids trying
+    # every split of it: on a megabyte of YAML, 25 ms instead of 82.
     $parts = Get-FlintSecretNameParts
-    return '(?:[A-Za-z0-9_.-]*[_-])?(?:' + $parts[0] + ')|[A-Za-z0-9_.-]*(?:' + $parts[1] + ')'
+    return '(?<=(?i:(?:[_-]|' + $Start + ')(?:' + $parts[0] + ')|' + $parts[1] + '))'
 }
 
 function Get-FlintRedactionMarker {
@@ -103,16 +107,17 @@ function Protect-FlintText {
     $Text = $Text -replace '(?is)-----BEGIN [^-]*PRIVATE KEY-----.*\z', '[redacted private key]'
     $Text = $Text -replace '(?i)\b(Bearer|Basic)\s+[A-Za-z0-9+/_.=~%-]+', '$1 [redacted]'
     $Text = $Text -replace '(?i)(https?://)[^\s/@]+:[^\s/@]+@', '$1[redacted]@'
-    $Text = $Text -replace '(?i)(["'']?(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|(?<![a-z0-9])token|password|passwd|client[-_]?secret|secret|accountkey|sig|signature|authorization)["'']?\s*[:=]\s*)("[^"\r\n]*"|''[^''\r\n]*''|[^\s,;&}\r\n]+)', '$1"[redacted]"'
     # An environment variable keeps its name and value in sibling fields, which decoded JSON redacts by the name. In
     # text the pair is a YAML name line followed by its value line, as kubectl prints it, or a JSON object inside text,
-    # such as several values printed by jsonpath. Each pattern starts with a literal, so a megabyte of YAML costs about
-    # 40 ms more; one anchored at each line start cost about 190 ms.
+    # such as several values printed by jsonpath. Each pattern starts with a literal, which the engine searches for
+    # instead of trying every line: one anchored at each line start cost about 190 ms on a megabyte of YAML. They run
+    # before the key-value rule, whose quotes inside a value would end the value early, and a value cut off by an output
+    # limit has no closing quote.
     if ($Text.Contains('value')) {
-        $name = Get-FlintSecretNameText
-        $Text = $Text -creplace ('(?<![A-Za-z0-9_])(name:[ \t]*["'']?(?i:' + $name + ')["'']?[ \t]*\r?\n[ \t]*value:[ \t]*)[^\r\n]+'), '$1"[redacted]"'
-        $Text = $Text -creplace ('("name"\s*:\s*"(?i:' + $name + ')"\s*,\s*"value"\s*:\s*)"(?:[^"\\\r\n]|\\.)*"'), '$1"[redacted]"'
+        $Text = $Text -creplace ('(?<![A-Za-z0-9_])(name:[ \t]*(["'']?)(?>[^\s"'']+)' + (Get-FlintSecretNameEnd '[ \t"'']') + '\2[ \t]*\r?\n[ \t]*value:[ \t]*)[^\r\n]+'), '$1"[redacted]"'
+        $Text = $Text -creplace ('("name"\s*:\s*"(?>[^"\r\n]*)' + (Get-FlintSecretNameEnd '"') + '"\s*,\s*"value"\s*:\s*)"(?:[^"\\\r\n]|\\.)*"?'), '$1"[redacted]"'
     }
+    $Text = $Text -replace '(?i)(["'']?(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|(?<![a-z0-9])token|password|passwd|client[-_]?secret|secret|accountkey|sig|signature|authorization)["'']?\s*[:=]\s*)("[^"\r\n]*"|''[^''\r\n]*''|[^\s,;&}\r\n]+)', '$1"[redacted]"'
     $Text = $Text -replace '\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', '[redacted JWT]'
     $Text = $Text -replace '\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b', '[redacted token]'
     return $Text
