@@ -5,10 +5,23 @@ function Get-FlintSessionSecrets {
     return @(@($Session.ApiKey, $Session.Azure.AccessToken) | Where-Object { $_ })
 }
 
+function Get-FlintSecretNameParts {
+    # Names whose values are always redacted, whatever the value looks like: the first part ends a name after a
+    # separator, the second ends any name. Password and secret end camelCase names such as dbPassword too; token keeps
+    # its separator, so paging tokens such as nextToken stay readable.
+    return @('api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|accountkey|sig|signature|authorization', 'password|passwd|secret')
+}
+
 function Get-FlintSecretNamePattern {
-    # Field names whose values are always redacted, whatever the value looks like. Password and secret end camelCase
-    # names such as dbPassword too; token keeps its separator, so paging tokens such as nextToken stay readable.
-    return '(?i)(?:(?:^|[_-])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|accountkey|sig|signature|authorization)|password|passwd|secret)$'
+    # Matches a whole field name.
+    $parts = Get-FlintSecretNameParts
+    return '(?i)(?:(?:^|[_-])(?:' + $parts[0] + ')|' + $parts[1] + ')$'
+}
+
+function Get-FlintSecretNameText {
+    # Matches the same names inside text, where the characters around a name end it.
+    $parts = Get-FlintSecretNameParts
+    return '(?:[A-Za-z0-9_.-]*[_-])?(?:' + $parts[0] + ')|[A-Za-z0-9_.-]*(?:' + $parts[1] + ')'
 }
 
 function Get-FlintRedactionMarker {
@@ -91,6 +104,15 @@ function Protect-FlintText {
     $Text = $Text -replace '(?i)\b(Bearer|Basic)\s+[A-Za-z0-9+/_.=~%-]+', '$1 [redacted]'
     $Text = $Text -replace '(?i)(https?://)[^\s/@]+:[^\s/@]+@', '$1[redacted]@'
     $Text = $Text -replace '(?i)(["'']?(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|(?<![a-z0-9])token|password|passwd|client[-_]?secret|secret|accountkey|sig|signature|authorization)["'']?\s*[:=]\s*)("[^"\r\n]*"|''[^''\r\n]*''|[^\s,;&}\r\n]+)', '$1"[redacted]"'
+    # An environment variable keeps its name and value in sibling fields, which decoded JSON redacts by the name. In
+    # text the pair is a YAML name line followed by its value line, as kubectl prints it, or a JSON object inside text,
+    # such as several values printed by jsonpath. Each pattern starts with a literal, so a megabyte of YAML costs about
+    # 40 ms more; one anchored at each line start cost about 190 ms.
+    if ($Text.Contains('value')) {
+        $name = Get-FlintSecretNameText
+        $Text = $Text -creplace ('(?<![A-Za-z0-9_])(name:[ \t]*["'']?(?i:' + $name + ')["'']?[ \t]*\r?\n[ \t]*value:[ \t]*)[^\r\n]+'), '$1"[redacted]"'
+        $Text = $Text -creplace ('("name"\s*:\s*"(?i:' + $name + ')"\s*,\s*"value"\s*:\s*)"(?:[^"\\\r\n]|\\.)*"'), '$1"[redacted]"'
+    }
     $Text = $Text -replace '\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', '[redacted JWT]'
     $Text = $Text -replace '\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b', '[redacted token]'
     return $Text
