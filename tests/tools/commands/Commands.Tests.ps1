@@ -155,6 +155,23 @@ class Recorder {
     # Kubernetes keeps an environment variable's name and value in sibling fields.
     $pod = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"env":[{"name":"DB_PASSWORD","value":"private-env-value"},{"name":"LOG_LEVEL","value":"debug"},{"name":"API_TOKEN","valueFrom":{"secretKeyRef":{"name":"app","key":"token"}}}]}') -Untrusted) -Depth 8 -Compress
     Assert-True (-not $pod.Contains('private-env-value') -and $pod.Contains('"debug"') -and $pod.Contains('"secretKeyRef":{"name":"app","key":"token"}')) ('Redact the value of an environment variable named like a credential: ' + $pod)
+    # In text, such as YAML or several JSON values printed by jsonpath, the pair is redacted by the same names.
+    $yaml = @('    env:', '    - name: DB_PASSWORD', '      value: private-yaml-value', '    - name: LOG_LEVEL', '      value: debug', '    - name: "CLIENT_SECRET"',
+        '      value: "private-quoted-value"', '    - name: TOKEN_ENDPOINT', '      value: https://login.example.com/token', '    - name: API_KEY',
+        '      valueFrom:', '        secretKeyRef:', '          name: app', '    secretName: db-credentials', '    value: kept-unrelated-value', '    - display-name: DB_PASSWORD',
+        '      value: kept-display-setting', 'name: SIGNATURE', 'value: private-first-line') -join "`n"
+    $safeYaml = Protect-FlintText $null $yaml
+    Assert-True (-not $safeYaml.Contains('private-yaml-value') -and -not $safeYaml.Contains('private-quoted-value') -and $safeYaml.Contains('value: debug') -and
+        $safeYaml.Contains('value: https://login.example.com/token') -and $safeYaml.Contains('secretKeyRef') -and $safeYaml.Contains('kept-unrelated-value') -and
+        $safeYaml.Contains('kept-display-setting') -and -not $safeYaml.Contains('private-first-line')) ('Redact environment variables named like credentials in YAML: ' + $safeYaml)
+    $printed = Protect-FlintText $null ('{"name":"DB_PASSWORD","value":"private-va\"lue"} {"name":"LOG_LEVEL","value":"debug"} {"name":"nextToken","value":"page-2"}' + "`r`n" + '{"name": "GITHUB_TOKEN", "value": "private-spaced-value"}')
+    Assert-True (-not $printed.Contains('private-va') -and -not $printed.Contains('private-spaced-value') -and $printed.Contains('"value":"debug"') -and $printed.Contains('"value":"page-2"')) ('Redact environment variables named like credentials in JSON inside text: ' + $printed)
+    # Any prefix counts, as in a field name; a value that holds a key-value pair or is cut off by an output limit goes whole.
+    $prefixed = Protect-FlintText $null ('{"name":"ConnectionStrings:Password","value":"private-colon-value"} {}' + "`n" + '- name: ConnectionStrings:Password' + "`n" + '  value: private-yaml-colon')
+    $nested = Protect-FlintText $null '{"name":"DB_PASSWORD","value":"prefix password: part suffix-private"} {}'
+    $cut = Protect-FlintText $null '{"name":"LOG_LEVEL","value":"debug"} {"name":"DB_PASSWORD","value":"private-cut-val'
+    Assert-True (-not $prefixed.Contains('private-colon-value') -and -not $prefixed.Contains('private-yaml-colon') -and -not $nested.Contains('suffix-private') -and
+        -not $cut.Contains('private-cut-val') -and $cut.Contains('"value":"debug"')) ('Redact pairs with any name prefix, a key-value pair inside, or a cut-off value: ' + $prefixed + ' | ' + $nested + ' | ' + $cut)
     # A Secret keeps its keys, so the model can see what it holds, but never its values.
     $secret = ConvertTo-Json -InputObject (Protect-FlintValue $null (ConvertFrom-Json '{"kind":"List","items":[{"kind":"Secret","metadata":{"name":"tls"},"data":{"tls.key":"cHJpdmF0ZS1kYXRh"},"stringData":{"note":"private-string-data"}}]}') -Untrusted) -Depth 8 -Compress
     Assert-True (-not $secret.Contains('cHJpdmF0ZS1kYXRh') -and -not $secret.Contains('private-string-data') -and $secret.Contains('"tls.key":"[redacted]"') -and $secret.Contains('"name":"tls"')) ('Redact every value of a Secret and keep its keys: ' + $secret)
