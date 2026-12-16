@@ -114,7 +114,8 @@ function Protect-FlintText {
     # before the key-value rule, whose quotes inside a value would end the value early, and a value cut off by an output
     # limit has no closing quote.
     if ($Text.Contains('value')) {
-        $Text = $Text -creplace ('(?<![A-Za-z0-9_])(name:[ \t]*(["'']?)(?>[^\s"'']+)' + (Get-FlintSecretNameEnd '[ \t"'']') + '\2[ \t]*\r?\n[ \t]*value:[ \t]*)[^\r\n]+'), '$1"[redacted]"'
+        # A YAML name key follows indentation or a list dash, so keys such as display-name: are left alone.
+        $Text = $Text -creplace ('(?<![^\s])(name:[ \t]*(["'']?)(?>[^\s"'']+)' + (Get-FlintSecretNameEnd '[ \t"'']') + '\2[ \t]*\r?\n[ \t]*value:[ \t]*)[^\r\n]+'), '$1"[redacted]"'
         $Text = $Text -creplace ('("name"\s*:\s*"(?>[^"\r\n]*)' + (Get-FlintSecretNameEnd '"') + '"\s*,\s*"value"\s*:\s*)"(?:[^"\\\r\n]|\\.)*"?'), '$1"[redacted]"'
     }
     $Text = $Text -replace '(?i)(["'']?(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|(?<![a-z0-9])token|password|passwd|client[-_]?secret|secret|accountkey|sig|signature|authorization)["'']?\s*[:=]\s*)("[^"\r\n]*"|''[^''\r\n]*''|[^\s,;&}\r\n]+)', '$1"[redacted]"'

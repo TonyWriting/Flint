@@ -158,10 +158,12 @@ class Recorder {
     # In text, such as YAML or several JSON values printed by jsonpath, the pair is redacted by the same names.
     $yaml = @('    env:', '    - name: DB_PASSWORD', '      value: private-yaml-value', '    - name: LOG_LEVEL', '      value: debug', '    - name: "CLIENT_SECRET"',
         '      value: "private-quoted-value"', '    - name: TOKEN_ENDPOINT', '      value: https://login.example.com/token', '    - name: API_KEY',
-        '      valueFrom:', '        secretKeyRef:', '          name: app', '    secretName: db-credentials', '    value: kept-unrelated-value') -join "`n"
+        '      valueFrom:', '        secretKeyRef:', '          name: app', '    secretName: db-credentials', '    value: kept-unrelated-value', '    - display-name: DB_PASSWORD',
+        '      value: kept-display-setting', 'name: SIGNATURE', 'value: private-first-line') -join "`n"
     $safeYaml = Protect-FlintText $null $yaml
     Assert-True (-not $safeYaml.Contains('private-yaml-value') -and -not $safeYaml.Contains('private-quoted-value') -and $safeYaml.Contains('value: debug') -and
-        $safeYaml.Contains('value: https://login.example.com/token') -and $safeYaml.Contains('secretKeyRef') -and $safeYaml.Contains('kept-unrelated-value')) ('Redact environment variables named like credentials in YAML: ' + $safeYaml)
+        $safeYaml.Contains('value: https://login.example.com/token') -and $safeYaml.Contains('secretKeyRef') -and $safeYaml.Contains('kept-unrelated-value') -and
+        $safeYaml.Contains('kept-display-setting') -and -not $safeYaml.Contains('private-first-line')) ('Redact environment variables named like credentials in YAML: ' + $safeYaml)
     $printed = Protect-FlintText $null ('{"name":"DB_PASSWORD","value":"private-va\"lue"} {"name":"LOG_LEVEL","value":"debug"} {"name":"nextToken","value":"page-2"}' + "`r`n" + '{"name": "GITHUB_TOKEN", "value": "private-spaced-value"}')
     Assert-True (-not $printed.Contains('private-va') -and -not $printed.Contains('private-spaced-value') -and $printed.Contains('"value":"debug"') -and $printed.Contains('"value":"page-2"')) ('Redact environment variables named like credentials in JSON inside text: ' + $printed)
     # Any prefix counts, as in a field name; a value that holds a key-value pair or is cut off by an output limit goes whole.
